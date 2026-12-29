@@ -59,6 +59,9 @@ void port_log_always(const char *fmt, ...)
     vprintf(fmt, ap);
     va_end(ap);
     fflush(stdout);
+#if defined(PANDORY)
+    return; /* the launcher writes the log, through a pipe: the card is slow and the game must not wait for it */
+#endif
     if (sLogClosed) return;
     /* The bench chain re-execs per stage and keeps one log (--append-log). */
     if (sLogFile == NULL) {
@@ -85,6 +88,9 @@ void port_log_always(const char *fmt, ...)
  * port_log_always line is flushed whole, so a write() here lands after the last full line. */
 int port_log_get_fd(void)
 {
+#if defined(PANDORY)
+    return -1; /* no console.log: stderr is the log */
+#endif
     return sLogFd;
 }
 

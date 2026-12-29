@@ -219,6 +219,9 @@ static void pacer_stats_picture(uint32_t now)
 }
 
 void port_request_exit(void) { sExitRequested = 1; }
+#if defined(PANDORY)
+int port_exit_asked(void) { return sExitRequested; }
+#endif
 /* gfx_sdl12.c's screen capture (dump.cfg) overrides this on the device. */
 __attribute__((weak)) void port_capture_flush(void) { }
 int port_get_frame_count(void) { return sFrameCount; }
@@ -701,6 +704,12 @@ int main(int argc, char **argv)
             savestate_check();
             if (sExitRequested) break; /* EXIT GAME's auto save is done */
         }
+#if defined(PANDORY)
+        else { /* no save states: EXIT GAME and Start + button 4 still have to end the game */
+            extern int savestate_exit_asked(void);
+            if (savestate_exit_asked()) break;
+        }
+#endif
         if (sPacerRotate) pacer_set_mode((sFrameCount / PACER_ROTATE_TICKS) % 3);
         if (sAbOn) ab_window(sFrameCount / PACER_ROTATE_TICKS);
         sModeTicks[sPacerMode]++;
@@ -733,7 +742,17 @@ int main(int argc, char **argv)
         perf_report();
         if (exit_after >= 0 && sFrameCount >= exit_after) break;
 
-#if defined(MIYOO)
+#if defined(PANDORY)
+        if (!free_run) { /* the display's own refresh (hh/pandory/pandory_vblank.c) */
+            extern int pandory_tick_wait(uint32_t *late_us);
+            uint32_t late;
+            if (pandory_tick_wait(&late)) {
+                sSlotLateUs = late;
+                deadline = port_time_us() - late; /* (the drop rule above goes by it) */
+                continue;
+            }
+        }
+#elif defined(MIYOO)
         if (!free_run) { /* SSB64_PANEL: the panel's clock (gfx/gfx_sdl12.c) */
             extern int32_t gfx_wm_wait_tick(void);
             const int32_t led = gfx_wm_wait_tick();

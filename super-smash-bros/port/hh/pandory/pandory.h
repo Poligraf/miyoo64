@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 union SDL_Event;
+struct SDL_AudioSpec;
 struct HhPad;
 
 /* The next event, with the cabinet's keys as the handheld's (menu = 1: a menu reads it, both players' keys drive it; 0: the
@@ -18,7 +19,13 @@ void pandory_pad(int player, struct HhPad *pad);
 /* SDL_Quit, with the screen closed by the thread that draws on it. */
 void pandory_quit(void);
 
-/* The game's own volume, 0..100 % (pandory_audio.c: SSB64_VOLUME, then <data>/volume.cfg once it was changed in the menu). */
+/* The end of a tick: waits for the display's next refresh (pandory_vblank.c). 1: the next tick starts now, *late_us after its
+ * refresh. 0: the refresh cannot be used, the loop's own clock paces. */
+int pandory_tick_wait(uint32_t *late_us);
+
+/* SDL_OpenAudio with tries and a second choice of card. 0: open. */
+int pandory_open_audio(struct SDL_AudioSpec *want, struct SDL_AudioSpec *have);
+/* The game's own volume, 0..100 % (pandory_audio.c: 100, or <data>/volume.cfg once it was changed in the menu). */
 int pandory_volume(void);
 void pandory_volume_step(int dir);
 void pandory_volume_save(void);

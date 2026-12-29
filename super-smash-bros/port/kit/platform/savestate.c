@@ -230,6 +230,9 @@ int savestate_boot_load_pending(void) { return sBootPath[0] != 0; }
  * switch still runs first. */
 void savestate_request_power_save(void) { sPowerSave = 1; }
 void savestate_request_exit_save(void) { sExitSave = 1; }
+#if defined(PANDORY)
+int savestate_exit_asked(void) { return sExitSave; }
+#endif
 
 static void slot_name(int slot, char *out, size_t n) {
     if (slot == QUICKSAVE_SLOT) snprintf(out, n, "state_quick.sav");
