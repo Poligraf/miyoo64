@@ -39,6 +39,12 @@ void miyoo_worker_run(void (*fn)(void *), void *arg);
 /* Return once the job handed over last has finished (at once if none is pending). */
 void miyoo_worker_wait(void);
 
+/* Two helpers (the Pandory DX, four cores): helper 0 or 1 by number; the two calls above are helper 0's. A helper that is
+ * not there: the job runs here, before run_on returns. */
+int miyoo_worker_count(void);
+void miyoo_worker_run_on(int i, void (*fn)(void *), void *arg);
+void miyoo_worker_wait_on(int i);
+
 /* Pin the calling thread to one core (0 or 1); for the game thread, so the two never share a core. */
 void miyoo_worker_pin_self(int cpu);
 

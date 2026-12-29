@@ -554,6 +554,85 @@ static int mag_row_slot(int r, int keep, const void *px, bool i16, int w, int ws
     return s;
 }
 
+#if defined(PANDORY) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+/* A magnified draw whose lerped texel is the pixel (every stage's backdrop: half the picture or more) in bands of rows, one a
+ * core. Each band goes through the same arithmetic as draw_2d_sprites' own loop, with its own two kept texture rows; the bands
+ * write disjoint rows and only read what mag_cols and the draw have set up. */
+#include "miyoo_worker.h"
+typedef struct {
+    uint32_t *fb; int fbw, cx0, n, y0, cy0, cy1;     /* rows cy0..cy1 of the picture, n pixels from cx0; y0: the draw's first row */
+    float v0, dvdy; const void *px; bool i16; int tw, th, wt, mv;
+} MagJob;
+static void mag_band_row(uint32_t *E, uint32_t *O, const MagJob *j, int r) {
+    const int b = r * j->tw, n = j->n;
+    const uint32_t *const px32 = (const uint32_t *)j->px + b;
+    const uint16x8_t m = vdupq_n_u16(0xFF);
+    int x = 0;
+    for (; x + 4 <= n; x += 4) {
+        uint32x4x2_t t;
+        if (!j->i16 && sMagPair[x >> 2]) {
+            t = vuzpq_u32(vcombine_u32(vld1_u32(px32 + sMagU0[x]), vld1_u32(px32 + sMagU0[x + 1])),
+                          vcombine_u32(vld1_u32(px32 + sMagU0[x + 2]), vld1_u32(px32 + sMagU0[x + 3])));
+        } else {
+            uint32_t l[4], r4[4];
+            for (int i = 0; i < 4; i++) { l[i] = texel_at(j->px, j->i16, b + sMagU0[x + i]); r4[i] = texel_at(j->px, j->i16, b + sMagU1[x + i]); }
+            t.val[0] = vld1q_u32(l); t.val[1] = vld1q_u32(r4);
+        }
+        const uint16x8_t f = vreinterpretq_u16_u32(vld1q_u32(sMagF2 + x)), g = vsubq_u16(vdupq_n_u16(256), f);
+        const uint16x8_t L = vreinterpretq_u16_u32(t.val[0]), R = vreinterpretq_u16_u32(t.val[1]);
+        vst1q_u32(E + x, vreinterpretq_u32_u16(vshrq_n_u16(vmlaq_u16(vmulq_u16(vandq_u16(L, m), g), vandq_u16(R, m), f), 8)));
+        vst1q_u32(O + x, vreinterpretq_u32_u16(vshrq_n_u16(vmlaq_u16(vmulq_u16(vshrq_n_u16(L, 8), g), vshrq_n_u16(R, 8), f), 8)));
+    }
+    for (; x < n; x++) {
+        const int fu = sMagFu[x];
+        const uint32_t a = texel_at(j->px, j->i16, b + sMagU0[x]), c = texel_at(j->px, j->i16, b + sMagU1[x]);
+        E[x] = lerp2(a & 0x00FF00FFu, c & 0x00FF00FFu, fu);
+        O[x] = lerp2((a >> 8) & 0x00FF00FFu, (c >> 8) & 0x00FF00FFu, fu);
+    }
+}
+static void mag_band(void *arg) {
+    const MagJob *const j = (const MagJob *)arg;
+    uint32_t E[2][MAGROW_MAX], O[2][MAGROW_MAX];
+    int key[2] = { -1, -1 };
+    const int n = j->n;
+    for (int y = j->cy0; y < j->cy1; y++) {
+        const float v = j->v0 + (y - j->y0 + 0.5f) * j->dvdy;
+        const int32_t sv = to_fix16(v) - 0x8000;
+        const int iv0 = wrapf(sv >> 16, j->th, j->wt, j->mv), iv1 = wrapf((sv >> 16) + 1, j->th, j->wt, j->mv);
+        const int fv = (sv >> 8) & 0xff;
+        int s0, s1;
+        if (key[0] == iv0) s0 = 0; else if (key[1] == iv0) s0 = 1; else { s0 = 0; mag_band_row(E[0], O[0], j, iv0); key[0] = iv0; }
+        if (key[0] == iv1) s1 = 0; else if (key[1] == iv1) s1 = 1; else { s1 = !s0; mag_band_row(E[s1], O[s1], j, iv1); key[s1] = iv1; }
+        const uint32_t *E0 = E[s0], *O0 = O[s0], *E1 = E[s1], *O1 = O[s1];
+        uint32_t *const out = j->fb + y * j->fbw + j->cx0;
+        const uint16x8_t g = vdupq_n_u16((uint16_t)(256 - fv)), f = vdupq_n_u16((uint16_t)fv);
+        const uint8x16_t k = vreinterpretq_u8_u32(vdupq_n_u32(0xFF000000u));
+        int x = 0;
+        for (; x + 4 <= n; x += 4) {
+            const uint16x8_t e = vmlaq_u16(vmulq_u16(vld1q_u16((const uint16_t *)(E0 + x)), g), vld1q_u16((const uint16_t *)(E1 + x)), f);
+            const uint16x8_t o = vmlaq_u16(vmulq_u16(vld1q_u16((const uint16_t *)(O0 + x)), g), vld1q_u16((const uint16_t *)(O1 + x)), f);
+            vst1q_u8((uint8_t *)(out + x), vorrq_u8(vreinterpretq_u8_u16(vsriq_n_u16(o, e, 8)), k));
+        }
+        for (; x < n; x++) out[x] = lerp2(E0[x], E1[x], fv) | (lerp2(O0[x], O1[x], fv) << 8) | 0xFF000000u;
+    }
+}
+#define MAG_SPLIT_PX 1024   /* a smaller draw stays on this core. (The backdrops come in strips of 300 x 6 to 10 pixels.) */
+static bool mag_bands(const MagJob *all) {
+    MagJob j[3];
+    const int rows = all->cy1 - all->cy0;
+    const int cores = miyoo_worker_count() + 1, parts = cores < rows / 2 ? cores : rows / 2;
+    if (parts < 2 || rows * all->n < MAG_SPLIT_PX) return false;
+    for (int i = 0; i < parts; i++) {
+        j[i] = *all;
+        j[i].cy0 = all->cy0 + rows * i / parts; j[i].cy1 = all->cy0 + rows * (i + 1) / parts;
+        if (i) miyoo_worker_run_on(i - 1, mag_band, &j[i]);
+    }
+    mag_band(&j[0]);
+    for (int i = 1; i < parts; i++) miyoo_worker_wait_on(i - 1);
+    return true;
+}
+#endif
+
 /* -------------------------------------------------------------- shaders --- */
 /* Per-channel texel use, derived from the combiner (device round 6b): the
  * cloud sprites are I4 textures used ONLY for alpha -- RGB = SHADE (white).
@@ -1144,11 +1223,13 @@ static uint32_t __attribute__((noinline)) tri_rows_s(const TriRows *T, int y, in
 #include "miyoo_worker.h"
 #define TR_SPLIT_PX   64 /* below this, the handoff costs about what it saves */
 #define TR_SPLIT_ROWS 4
-typedef struct { TriRows trr; CmTri cmt; int flat, y, maxy; uint32_t px; } TrJob;
+typedef struct { TriRows trr; CmTri cmt; int flat, y, maxy, step; uint32_t px; } TrJob;
+#define TR_SPLIT3_PX 256 /* from here on over three cores, where there is a second helper (SSB64_SPLIT3=<px>) */
 static void tr_job(void *arg) {
     TrJob *const j = (TrJob *)arg;
-    j->px = j->flat ? tri_rows_f(&j->trr, j->y, j->maxy, 2) : tri_rows_s(&j->trr, j->y, j->maxy, 2);
+    j->px = j->flat ? tri_rows_f(&j->trr, j->y, j->maxy, j->step) : tri_rows_s(&j->trr, j->y, j->maxy, j->step);
 }
+static int sTrMin3Px SAVESTATE_EXCLUDE;
 static int sTrMinPx SAVESTATE_EXCLUDE = -1, sTrWorker SAVESTATE_EXCLUDE = -1;
 static uint32_t sTrTris SAVESTATE_EXCLUDE, sTrSplits SAVESTATE_EXCLUDE; /* the PERF line's split counts */
 static uint64_t sTrPx SAVESTATE_EXCLUDE, sTrSplitPx SAVESTATE_EXCLUDE;
@@ -1166,18 +1247,23 @@ int gfx_soft_mt_line(char *buf, int n) {
 }
 static uint32_t tri_rows_mt(const TriRows *trr, const CmTri *cmt, int flat, int miny, int maxy, float area) {
     uint32_t px;
-    if (sTrMinPx < 0) { const char *e = getenv("SSB64_SPLIT"); sTrMinPx = e && e[0] ? atoi(e) : TR_SPLIT_PX; }
+    if (sTrMinPx < 0) { const char *e = getenv("SSB64_SPLIT"); sTrMinPx = e && e[0] ? atoi(e) : TR_SPLIT_PX;
+                        e = getenv("SSB64_SPLIT3"); sTrMin3Px = e && e[0] ? atoi(e) : TR_SPLIT3_PX; }
     if (maxy - miny >= TR_SPLIT_ROWS && (area < 0.0f ? -area : area) >= 2.0f * (float)sTrMinPx) {
         if (sTrWorker < 0) sTrWorker = miyoo_worker_start();
     }
     if (sTrWorker == 1 && maxy - miny >= TR_SPLIT_ROWS && (area < 0.0f ? -area : area) >= 2.0f * (float)sTrMinPx) {
-        TrJob job; /* the worker's share: the odd rows, with its own CmTri */
-        job.trr = *trr; job.cmt = *cmt; job.trr.cmt = &job.cmt;
-        job.flat = flat; job.y = miny + 1; job.maxy = maxy; job.px = 0;
-        miyoo_worker_run(tr_job, &job);
-        px = flat ? tri_rows_f(trr, miny, maxy, 2) : tri_rows_s(trr, miny, maxy, 2);
-        miyoo_worker_wait();
-        px += job.px;
+        /* the helpers' shares: every second (third) row from the next one down, each with its own CmTri */
+        TrJob job[2];
+        const int help = miyoo_worker_count() > 1 && maxy - miny >= 6 && (area < 0.0f ? -area : area) >= 2.0f * (float)sTrMin3Px ? 2 : 1;
+        for (int i = 0; i < help; i++) {
+            TrJob *const j = &job[i];
+            j->trr = *trr; j->cmt = *cmt; j->trr.cmt = &j->cmt;
+            j->flat = flat; j->y = miny + 1 + i; j->maxy = maxy; j->step = help + 1; j->px = 0;
+            miyoo_worker_run_on(i, tr_job, j);
+        }
+        px = flat ? tri_rows_f(trr, miny, maxy, help + 1) : tri_rows_s(trr, miny, maxy, help + 1);
+        for (int i = 0; i < help; i++) { miyoo_worker_wait_on(i); px += job[i].px; }
         sTrSplits++; sTrSplitPx += px;
     } else {
         px = flat ? tri_rows_f(trr, miny, maxy, 1) : tri_rows_s(trr, miny, maxy, 1);
@@ -1890,6 +1976,12 @@ static void draw_2d_sprites(const Vtx2D *q, size_t num_sprites) {
         if (sMagRowOn < 0) { const char *e = getenv("SSB64_MAGROW"); sMagRowOn = !(e && e[0] == '0'); }
         const bool magrow = mag2 && sMagRowOn && cx1 > cx0 && cx1 - cx0 <= MAGROW_MAX;
         if (magrow) { sMagKey[0] = sMagKey[1] = -1; mag_cols(tw, ws2, mu, uf_row, duf, cx1 - cx0); }
+#if defined(PANDORY) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+        if (magrow && gfx_soft_magneon && texel_is_pixel && !use_alpha) { /* over the cores (mag_bands) */
+            const MagJob all = { sFB, sW, cx0, cx1 - cx0, y0, cy0, cy1, v0, dvdy, texpx, t16, tw, th, wt2, mv };
+            if (mag_bands(&all)) continue;
+        }
+#endif
         for (int y = cy0; y < cy1; y++) {
             uint32_t *row = &sFB[y * sW];
             if (!tex) { /* solid rect */

@@ -41,13 +41,24 @@
 #define WORKER_SPIN_NS 2000000LL
 #define CALLER_SPIN_NS 2000000LL
 
-static volatile int sReady SAVESTATE_EXCLUDE = -1;
-static void (*volatile sFn)(void *) SAVESTATE_EXCLUDE;
-static void *volatile sArg SAVESTATE_EXCLUDE;
-static volatile int sSeq SAVESTATE_EXCLUDE;           /* jobs handed over */
-static volatile int sDone SAVESTATE_EXCLUDE;          /* jobs finished */
-static volatile int sWorkerAsleep SAVESTATE_EXCLUDE;  /* the worker is (about to be) in futex_wait on sSeq */
-static volatile int sCallerAsleep SAVESTATE_EXCLUDE;  /* the caller is (about to be) in futex_wait on sDone */
+/* One helper thread, or two (PANDORY: four cores; miyoo_worker_run_on). Each has its own handoff, in its own cache lines. */
+#if defined(PANDORY)
+#define HELPERS 2
+#else
+#define HELPERS 1
+#endif
+typedef struct {
+    void (*volatile fn)(void *);
+    void *volatile arg;
+    volatile int seq;           /* jobs handed over */
+    volatile int workerAsleep;  /* the worker is (about to be) in futex_wait on seq */
+    char pad0[64];
+    volatile int done;          /* jobs finished */
+    volatile int callerAsleep;  /* the caller is (about to be) in futex_wait on done */
+    char pad1[64];
+} Helper;
+static Helper sHelper[HELPERS] SAVESTATE_EXCLUDE;
+static volatile int sReady SAVESTATE_EXCLUDE = -1;  /* helpers running; -1: not started yet */
 static unsigned sJobs SAVESTATE_EXCLUDE, sSleeps SAVESTATE_EXCLUDE;
 static unsigned long long sSpins SAVESTATE_EXCLUDE;
 
@@ -88,78 +99,86 @@ void miyoo_worker_pin_self(int cpu) {
     sched_setaffinity(0, sizeof(set), &set);
 }
 
-#if defined(PANDORY) /* four cores: 0 and 1 are left to the interrupts, the sound and the picture thread */
+#if defined(PANDORY) /* four cores: 0 is left to the interrupts, the sound and the picture threads */
 #define GAME_CORE (sysconf(_SC_NPROCESSORS_ONLN) >= 4 ? 2 : 0)
-#define WORKER_CORE (sysconf(_SC_NPROCESSORS_ONLN) >= 4 ? 3 : 1)
+#define WORKER_CORE(i) (sysconf(_SC_NPROCESSORS_ONLN) >= 4 ? ((i) ? 1 : 3) : 1)
 #else
 #define GAME_CORE 0
-#define WORKER_CORE 1
+#define WORKER_CORE(i) 1
 #endif
-static void *worker_main(void *unused) {
-    (void) unused;
-    miyoo_worker_pin_self(WORKER_CORE);
+static void *worker_main(void *which) {
+    Helper *const h = (Helper *) which;
+    miyoo_worker_pin_self(WORKER_CORE((int) (h - sHelper)));
     int seen = 0;
     for (;;) {
-        spin_while_eq(&sSeq, seen, WORKER_SPIN_NS);
-        while (ld(&sSeq) == seen) {   /* idle: sleep until the next run (Dekker with run's store) */
-            st(&sWorkerAsleep, 1);
-            if (ld(&sSeq) == seen) fwait(&sSeq, seen);
-            st(&sWorkerAsleep, 0);
+        spin_while_eq(&h->seq, seen, WORKER_SPIN_NS);
+        while (ld(&h->seq) == seen) {   /* idle: sleep until the next run (Dekker with run's store) */
+            st(&h->workerAsleep, 1);
+            if (ld(&h->seq) == seen) fwait(&h->seq, seen);
+            st(&h->workerAsleep, 0);
         }
-        seen = ld(&sSeq);
-        sFn(sArg);
-        st(&sDone, seen);
-        if (ld(&sCallerAsleep)) fwake(&sDone);
+        seen = ld(&h->seq);
+        h->fn(h->arg);
+        st(&h->done, seen);
+        if (ld(&h->callerAsleep)) fwake(&h->done);
     }
     return NULL;
 }
 
+/* <GAME>_THREADS: how many cores draw, the caller's with them (1: no helper). */
 int miyoo_worker_start(void) {
-    if (sReady >= 0) return sReady;
+    if (sReady >= 0) return sReady > 0;
     sReady = 0;
     const char *e = getenv(MIYOO_WORKER_ENV);
     const long cores = sysconf(_SC_NPROCESSORS_ONLN);
+    int want = cores >= 4 ? HELPERS : 1, n = 0;
     if (e && e[0] == '1') { fprintf(stderr, "worker: off (%s=1), %ld cores online\n", MIYOO_WORKER_ENV, cores); return 0; }
+    if (e && e[0] == '2') want = 1;
     if (cores < 2) { fprintf(stderr, "worker: off, %ld core online\n", cores); return 0; }
     pthread_t t;
     pthread_attr_t a;
     pthread_attr_init(&a);
     pthread_attr_setstacksize(&a, 256 * 1024);
-    if (pthread_create(&t, &a, worker_main, NULL) != 0) { fprintf(stderr, "worker: off, pthread_create failed\n"); return 0; }
+    while (n < want && pthread_create(&t, &a, worker_main, &sHelper[n]) == 0) { pthread_detach(t); n++; }
     pthread_attr_destroy(&a);
-    pthread_detach(t);
-    miyoo_worker_pin_self(GAME_CORE);  /* the caller (the game thread) on one core, the worker on another */
-    sReady = 1;
-    fprintf(stderr, "worker: on, %ld cores online (game thread on core %d, worker on core %d)\n", cores, GAME_CORE, WORKER_CORE);
+    if (n == 0) { fprintf(stderr, "worker: off, pthread_create failed\n"); return 0; }
+    miyoo_worker_pin_self(GAME_CORE);  /* the caller (the game thread) on one core, each helper on another */
+    sReady = n;
+    fprintf(stderr, "worker: on, %ld cores online, %d draw (game thread on core %d, first helper on core %d)\n", cores, n + 1, GAME_CORE, WORKER_CORE(0));
     return 1;
 }
 
-int miyoo_worker_ready(void) { return sReady == 1; }
+int miyoo_worker_ready(void) { return sReady > 0; }
+int miyoo_worker_count(void) { return sReady > 0 ? sReady : 0; }
 
-void miyoo_worker_run(void (*fn)(void *), void *arg) {
-    if (sReady != 1) { fn(arg); return; }  /* no worker: the job runs here, and wait returns at once */
-    sFn = fn;
-    sArg = arg;
-    st(&sSeq, ld(&sSeq) + 1);
-    if (ld(&sWorkerAsleep)) fwake(&sSeq);
+void miyoo_worker_run_on(int i, void (*fn)(void *), void *arg) {
+    if (i >= sReady) { fn(arg); return; }  /* no such helper: the job runs here, and wait returns at once */
+    Helper *const h = &sHelper[i];
+    h->fn = fn;
+    h->arg = arg;
+    st(&h->seq, ld(&h->seq) + 1);
+    if (ld(&h->workerAsleep)) fwake(&h->seq);
     sJobs++;
 }
+void miyoo_worker_run(void (*fn)(void *), void *arg) { miyoo_worker_run_on(0, fn, arg); }
 
-void miyoo_worker_wait(void) {
-    if (sReady != 1) return;
-    const int want = ld(&sSeq);
-    if (ld(&sDone) == want) return;
-    /* sDone only moves up to want: spin while it still holds the value before */
-    sSpins += spin_while_eq(&sDone, want - 1, CALLER_SPIN_NS);
-    if (ld(&sDone) == want) return;
+void miyoo_worker_wait_on(int i) {
+    if (i >= sReady) return;
+    Helper *const h = &sHelper[i];
+    const int want = ld(&h->seq);
+    if (ld(&h->done) == want) return;
+    /* done only moves up to want: spin while it still holds the value before */
+    sSpins += spin_while_eq(&h->done, want - 1, CALLER_SPIN_NS);
+    if (ld(&h->done) == want) return;
     sSleeps++;
-    while (ld(&sDone) != want) {
-        st(&sCallerAsleep, 1);
-        const int d = ld(&sDone);
-        if (d != want) fwait(&sDone, d);
-        st(&sCallerAsleep, 0);
+    while (ld(&h->done) != want) {
+        st(&h->callerAsleep, 1);
+        const int d = ld(&h->done);
+        if (d != want) fwait(&h->done, d);
+        st(&h->callerAsleep, 0);
     }
 }
+void miyoo_worker_wait(void) { miyoo_worker_wait_on(0); }
 
 void miyoo_worker_stats(unsigned *jobs, unsigned *sleeps, unsigned long long *spins) {
     if (jobs) *jobs = sJobs;
