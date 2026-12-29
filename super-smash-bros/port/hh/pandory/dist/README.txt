@@ -18,7 +18,7 @@ switch off while the bar moves. Later starts do not need the ROM.
 
 CONTROLS (both players)
   Stick           move; tap up to jump, push hard for smash attacks
-  1 (A / K)   attack      (menus: choose)
+  1 (A / K)   attack      (menus: choose)    1-6: the six buttons
   2 (B / L)   special     (menus: back)
   3 (C / M)   jump
   4 (D / N)   shield      (shield + stick: roll or dodge)
@@ -28,7 +28,8 @@ CONTROLS (both players)
   6 + 3           character select: next costume colour (in a fight: jump)
   Start           start / pause
   Start + 4       hold Start and press button 4: quit
-  1 + 2 together  both Start buttons: the port's menu (Select does the same)
+  both Starts     together: the port's menu (Select does the same)
+  1 + 2 + 4 + 5   while paused: end this fight (the game's own A+B+Z+R)
 The Start buttons act a tenth of a second late, so that pressing both opens
 the menu without pausing the game first.
 

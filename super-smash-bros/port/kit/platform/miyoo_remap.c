@@ -375,7 +375,7 @@ static int row_using(int logical, int skip) {
 
 #if defined(PANDORY)
 #define REMAP_HERE "BUTTON"
-#define REMAP_PRESS "PRESS THE NEW BUTTON  1+2: CANCEL"
+#define REMAP_PRESS "NEW BUTTON?  BOTH STARTS: CANCEL"
 #else
 #define REMAP_PRESS "PRESS THE NEW BUTTON  MENU: CANCEL"
 #define REMAP_HERE "MIYOO"
