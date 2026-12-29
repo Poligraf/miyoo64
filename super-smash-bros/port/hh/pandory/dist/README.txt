@@ -61,12 +61,16 @@ SWITCHES (add before ./"$BIN_NAME" in roms_pandory/scripts/ssb64.sh)
   SSB64_SCALE=integer  every pixel exactly 2x2 (3x3), with the N64's border
   SSB64_SCALE=fit      as large as it goes, not in whole steps (or: stretch)
   SSB64_VBLANK=0       pace by a timer and not by the screen's refresh
+  SSB64_FRAMESKIP=0    never leave a picture out (the game then runs slower when
+                       the cabinet cannot keep up); 1-6: that many in a row at most.
+                       The default is 3.
   SSB64_THREADS=1      draw on one processor core (2: two; as it is: three)
   SSB64_VOLUME=50      first volume, until it is changed in the menu
 
 SPEED
 The game itself runs at the screen's 60 steps a second. If the cabinet cannot
-draw every picture it skips some and the game keeps its speed. Lines starting
+draw every picture it skips some (never more than 3 in a row) and the game
+keeps its speed. Lines starting
 with PERF in the log say how many were drawn.
 
 CREDITS AND LICENCES
