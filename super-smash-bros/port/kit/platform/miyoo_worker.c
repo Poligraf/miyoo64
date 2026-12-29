@@ -80,6 +80,9 @@ static unsigned spin_while_eq(volatile int *p, int v, long long ns) {
 
 void miyoo_worker_pin_self(int cpu) {
     cpu_set_t set;
+#if defined(PANDORY) /* SSB64_PIN=0: the system chooses the cores */
+    { const char *e = getenv("SSB64_PIN"); if (e && e[0] == '0') return; }
+#endif
     CPU_ZERO(&set);
     CPU_SET(cpu, &set);
     sched_setaffinity(0, sizeof(set), &set);

@@ -25,6 +25,10 @@ endif
 ifneq ($(SAN),)
   BUILD := $(BUILD)-san
 endif
+# PROBE=1 (PLAT=pandory): hh/pandory/tests/state_probe.c says what the fighters do, for tests/fight_test.py. Own build dir.
+ifeq ($(PROBE),1)
+  BUILD := $(BUILD)-probe
+endif
 TARGET   := $(BUILD)/ssb64
 
 ifeq ($(PLAT),miyoo)
@@ -59,6 +63,10 @@ else ifeq ($(PLAT),pandory)
   SDL_LIBS   := $(PDX_LIBS)/libSDL2-2.0.so.0 -Wl,-rpath-link,$(PDX_LIBS) -Wl,--allow-shlib-undefined -lpthread -lrt
   PLATDEF := -DTARGET_HANDHELD=1 -DHANDHELD=1 -DTARGET_MIYOO=1 -DMIYOO=1 -DPANDORY=1
   WM_SRC := hh/gfx/gfx_sdl12.c $(wildcard hh/pandory/*.c)
+  ifeq ($(PROBE),1)
+    PLATDEF += -DPANDORY_PROBE=1
+    PROBE_SRC := hh/pandory/tests/state_probe.c
+  endif
 else
   # 32-bit x86 so pointer/size_t widths and struct layouts match the device;
   # SSE (not x87) and no FMA contraction so floats match the device's VFP.
@@ -121,7 +129,7 @@ endif
 ifeq ($(PLAT),pandory)
   KIT_SRC += kit/platform/miyoo_menu.c kit/platform/miyoo_remap.c kit/platform/miyoo_worker.c kit/platform/miyoo_sleepsave.c
 endif
-PORT_SRC  := $(wildcard hh/*.c hh/bs/*.c hh/n64/*.c) hh/gfx/gfx_pc.c hh/gfx/gfx_cc.c hh/gfx/gfx_soft.c $(WM_SRC) $(KIT_SRC)
+PORT_SRC  := $(wildcard hh/*.c hh/bs/*.c hh/n64/*.c) hh/gfx/gfx_pc.c hh/gfx/gfx_cc.c hh/gfx/gfx_soft.c $(WM_SRC) $(KIT_SRC) $(PROBE_SRC)
 SRC       := $(GAME_SRC) $(ULTRA_SRC) $(PORT_SRC)
 OBJ       := $(SRC:%.c=$(BUILD)/%.o)
 
@@ -162,6 +170,10 @@ $(BUILD)/kit/%.o: kit/%.c
 # BattleShip-derived stubs and our libultra layer (hh/n64) are written against
 # the decomp headers.
 $(BUILD)/hh/n64/%.o: hh/n64/%.c
+	@mkdir -p $(dir $@)
+	@$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD)/hh/pandory/tests/%.o: hh/pandory/tests/%.c
 	@mkdir -p $(dir $@)
 	@$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 

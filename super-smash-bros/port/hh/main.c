@@ -277,6 +277,9 @@ static int run_tick(void)
     }
     sFrameCount++;
     sRunTicks++;
+#if defined(PANDORY_PROBE)
+    { extern void pandory_state_probe(int tick); pandory_state_probe(sFrameCount); }
+#endif
     return sPendingDL != NULL;
 }
 
