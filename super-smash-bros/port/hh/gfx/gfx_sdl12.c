@@ -668,9 +668,31 @@ static void present(void) {
         lead_taken();
         extern bool gfx_soft_stretch_on(void);
         extern void gfx_soft_stretch_row(uint32_t *dst, int y);
+#if defined(PANDORY)
+        /* The N64 frame inside its black border goes out as it is, and the GPU puts it over the whole picture (pandory_panel.c):
+         * nothing is stretched on the CPU, and the pixels come out more even than stretched to 320x240 and doubled. */
+        {
+            extern int miyoo_menu_view_rect(float r[4]);
+            extern int pandory_whole_pixels(void);
+            float r[4];
+            if (cw == rw && ch == rh && !pandory_whole_pixels() && miyoo_menu_view_rect(r)) {
+                const int x0 = (int)r[0], y0 = (int)r[1], w = (int)r[2], h = (int)r[3];
+                for (int y = 0; y < h; y++) memcpy(sStage32 + y * w, fb + (y0 + y) * rw + x0, (size_t)w * 4);
+                sStage32W = w; sStage32H = h;
+                lead_due();
+                sPresentPending = 1;
+                SDL_CondBroadcast(sPresentCond);
+                SDL_mutexV(sPresentLock);
+                PORT_PROF_ADD(PROF_PRES, port_time_us() - t0);
+                return;
+            }
+        }
+#endif
+#if !defined(PANDORY)
         if (cw == rw && ch == rh && gfx_soft_stretch_on()) /* the N64 frame over the whole picture (fill mode 4, as the handheld) */
             for (int y = 0; y < ch; y++) gfx_soft_stretch_row(sStage32 + y * cw, y);
         else
+#endif
             for (int y = 0; y < ch; y++) memcpy(sStage32 + y * cw, fb + y * rw, (size_t)cw * 4);
         sStage32W = cw; sStage32H = ch;
         lead_due();

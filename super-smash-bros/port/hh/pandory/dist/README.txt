@@ -43,9 +43,10 @@ The cabinet's volume knob. VOLUME in the menu turns the game itself down; it
 is remembered.
 
 SCREEN
-640x480 (the picture twice its size) and 1280x720 (three times). 1024x600 and
-336x240 show it at two times and one time. 384x224 is not supported (the
-picture would have to shrink).
+640x480 and 1280x720 (960x720 in the middle), filled by the game's picture
+without the thin black border the N64 has around it. 1024x600 and 336x240
+show it smaller, in whole steps. 384x224 is not supported (the picture would
+have to shrink).
 
 FILES THE GAME MAKES
   ssb64.log   the log of the last start. If something is wrong, send it.
@@ -56,9 +57,10 @@ Save states only work with the build that made them. After an update the old
 ones are refused; the game's own save (unlocks, records) carries on.
 
 SWITCHES (add before ./"$BIN_NAME" in roms_pandory/scripts/ssb64.sh)
+  SSB64_SCALE=integer  every pixel exactly 2x2 (3x3), with the N64's border
   SSB64_SCALE=fit      as large as it goes, not in whole steps (or: stretch)
   SSB64_VBLANK=0       pace by a timer and not by the screen's refresh
-  SSB64_THREADS=1      draw on one processor core
+  SSB64_THREADS=1      draw on one processor core (2: two; as it is: three)
   SSB64_VOLUME=50      first volume, until it is changed in the menu
 
 SPEED

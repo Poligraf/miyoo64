@@ -34,6 +34,13 @@ static int sState;                  /* the thread: 0 starting, 1 runs, 2 failed 
 static int sQuit;
 static SDL_Thread *sThread;
 
+/* SSB64_SCALE=integer: every pixel of the game a whole block, so with the N64's thin black border around it */
+int pandory_whole_pixels(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SSB64_SCALE"); on = e && !strcmp(e, "integer"); }
+    return on;
+}
+
 /* The game's 320x240 on a w x h screen: the largest whole factor; where that leaves the picture under 60% of the height, as
  * large as it goes at 4:3. The menus (640x480, drawn over the doubled picture) take the same place. */
 static void place(int w, int h) {
@@ -56,7 +63,8 @@ static void place(int w, int h) {
     }
     if (sDst.w % 320 == 0 && sDst.h % 240 == 0) sWhole = 1;
     sDst.x = (w - sDst.w) / 2; sDst.y = (h - sDst.h) / 2;
-    fprintf(stderr, "display: %dx%d, game 320x240, %s (%dx%d)\n", w, h, how, sDst.w, sDst.h);
+    fprintf(stderr, "display: %dx%d, game 320x240, %s (%dx%d)%s\n", w, h, how, sDst.w, sDst.h,
+            pandory_whole_pixels() ? "" : ", filled by the 300x220 inside the N64's black border");
 }
 
 /* tests: the window's pixels as an image */
@@ -74,12 +82,13 @@ static void shot(const char *path) {
 }
 
 static void draw(SDL_Texture **tex) {
-    const int t = sPicW > 320;      /* the game's and the menus' sizes, a texture each */
-    static int tw[2], th[2];
+    const int t = sPicW > 320 ? 2 : sPicW == 320; /* the N64's frame without its border, all of it, the menus: a texture each */
+    static int tw[3], th[3];
     if (!tex[t] || tw[t] != sPicW || th[t] != sPicH) {
         if (tex[t]) SDL_DestroyTexture(tex[t]);
-        /* SDL 2.0.7 takes a texture's filter when it is made: nearest where a pixel becomes a whole block, else smooth */
-        SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, sWhole && sDst.w % sPicW == 0 && sDst.h % sPicH == 0 ? "0" : "1");
+        /* SDL 2.0.7 takes a texture's filter when it is made: the game sharp (at 640x480 its 300x220 become 2 or 3 pixels each),
+         * smooth only where the picture does not go in whole steps; the menus smooth unless whole */
+        SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, sWhole && (t < 2 || (sDst.w % sPicW == 0 && sDst.h % sPicH == 0)) ? "0" : "1");
         tex[t] = SDL_CreateTexture(sRen, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, sPicW, sPicH);
         tw[t] = sPicW; th[t] = sPicH;
         if (!tex[t]) { fprintf(stderr, "screen: no texture: %s\n", SDL_GetError()); return; }
@@ -120,7 +129,7 @@ static int open_screen(void) {
 }
 
 static int picture_thread(void *arg) {
-    SDL_Texture *tex[2] = { NULL, NULL };
+    SDL_Texture *tex[3] = { NULL, NULL, NULL };
     const char *ppm = getenv("SSB64_SHOT");
     const int ok = open_screen();
     (void)arg;

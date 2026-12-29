@@ -32,8 +32,9 @@ mutant unmapped 's/{ SDL_SCANCODE_O, 1, P_5 }, //' & P2=$!
 mutant noquit 's/sStartFor\[p\] >= QUIT_HOLD/0/' & P3=$!
 for p in $P1 $P2 $P3; do wait $p || R=1; done
 if [ -n "$DATA" ]; then
-    python3 -I hh/pandory/tests/fight_test.py $B-probe/ssb64 "$DATA" || R=1
-    mutant swapped 's/SDL_SCANCODE_B, 0, P_2/SDL_SCANCODE_B, 0, P_4/' game || R=1
-    mutant unmapped 's/{ SDL_SCANCODE_O, 1, P_5 }, //' game || R=1
+    python3 -I hh/pandory/tests/fight_test.py $B-probe/ssb64 "$DATA" & P1=$!
+    mutant swapped 's/SDL_SCANCODE_B, 0, P_2/SDL_SCANCODE_B, 0, P_4/' game & P2=$!
+    mutant unmapped 's/{ SDL_SCANCODE_O, 1, P_5 }, //' game & P3=$!
+    for p in $P1 $P2 $P3; do wait $p || R=1; done
 fi
 [ $R = 0 ] && echo "buttons_test ok" || echo "buttons_test FAILED"; exit $R
