@@ -49,10 +49,10 @@ else ifeq ($(PLAT),pandory)
   # Pandory DX arcade cabinet (RK3128: four Cortex-A7s at 1.2 GHz, 256 MB, 640x480, SDL 2.0.7, glibc 2.26): the Miyoo build's
   # code (MIYOO stays defined: the 320x240 picture, the second core, the menu) with hh/pandory in place of its screen, keys
   # and clock. PDX_ROOT: Poligraf/pandorydx-toolchain; SDL2_INC: a folder holding SDL2/SDL.h of SDL 2.0.7.
-  PDX_ROOT ?= /home/claude/pdx
-  SDL2_INC ?= /home/claude/sdl207/sdl2inc
+  PDX_ROOT ?= /opt/pandorydx
+  SDL2_INC ?= $(PDX_ROOT)/ports/.cache/inc207
   PDX_LIBS := $(PDX_ROOT)/libraries_from_pandoradx
-  CROSS  := $(PDX_ROOT)/existing_toolchain_gcc_6.3.1_linaro/bin/arm-linux-gnueabihf-
+  CROSS  := $(CCACHE) $(PDX_ROOT)/existing_toolchain_gcc_6.3.1_linaro/bin/arm-linux-gnueabihf-
   ARCH   := -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -fno-PIC
   OPT    ?= -O2
   SDL_CFLAGS := -Ihh/pandory -I$(SDL2_INC) -D_REENTRANT -D_FILE_OFFSET_BITS=64
