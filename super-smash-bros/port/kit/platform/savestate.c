@@ -763,6 +763,9 @@ void savestate_boot_prompt(void) {
     const int choice = (ans && (ans[0] == 'r' || ans[0] == 'R')) ? 1
                      : (ans && (ans[0] == 'n' || ans[0] == 'N')) ? 0
                      : handheld_menu_resume_prompt();
+#if defined(PANDORY)
+    { extern void pandory_input_reset(void); pandory_input_reset(); } /* the button that chose is not a press in the game */
+#endif
     if (choice < 0) {
         /* A power-off at the prompt: keep the auto save so
          * the next start resumes it, power off. */

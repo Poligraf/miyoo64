@@ -27,7 +27,11 @@
 #ifndef PATH_MAX
 #define PATH_MAX 4096
 #endif
+#if defined(PANDORY)
+#define MRF_CARD_ROOT "/media/usb0" /* the launcher gives the card the game is on (SSB64_CARD) */
+#else
 #define MRF_CARD_ROOT "/mnt/SDCARD"
+#endif
 #define MRF_REMEMBER "rom_path.txt"
 #define MRF_UNUSED __attribute__((unused))
 
@@ -336,5 +340,9 @@ static MRF_UNUSED int mrf_find(MrfSearch *s) {
 
 /* the not-found screen's lines (39 characters at most: the screens' 320-pixel width) */
 #define MRF_NOT_FOUND_1 "Put your USA ROM (.z64/.v64/.n64)"
+#if defined(PANDORY)
+#define MRF_NOT_FOUND_2 "in the folder pandory/ssb64."
+#else
 #define MRF_NOT_FOUND_2 "anywhere on the SD card."
+#endif
 #endif

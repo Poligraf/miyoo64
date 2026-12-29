@@ -586,6 +586,11 @@ static void savestate_test_hooks(void)
  * (measured on the Mini Plus), so a frame's remainder under ~10 ms slept was a frame late. Only the part of a wait
  * above 12 ms is slept; the rest is a sched_yield loop on the monotonic clock, to the same deadline. On a kernel whose
  * sleeps are exact the timing is the same. SSB64_SPINWAIT=0: one sleep, as before. Returns the microseconds waited. */
+#if defined(PANDORY) /* its kernel's sleeps are finer: 2 ms are enough */
+#define SPIN_NS 2000000ull
+#else
+#define SPIN_NS 12000000ull
+#endif
 extern int sched_yield(void); /* not <sched.h>: the game has a sched.h of its own on the include path */
 static unsigned int spin_wait_us(unsigned int us) {
     static int spin = -1;
@@ -597,8 +602,8 @@ static unsigned int spin_wait_us(unsigned int us) {
     until = t0 + (unsigned long long)us * 1000ull;
     for (now = t0; now < until;) {
         const unsigned long long left = until - now;
-        if (!spin || left > 12000000ull) {
-            const unsigned long long s = spin ? left - 12000000ull : left;
+        if (!spin || left > SPIN_NS) {
+            const unsigned long long s = spin ? left - SPIN_NS : left;
             struct timespec d = { (time_t)(s / 1000000000ull), (long)(s % 1000000000ull) };
             nanosleep(&d, NULL); /* a signal cutting it short: the loop goes on to the deadline */
         } else {
@@ -631,6 +636,9 @@ int main(int argc, char **argv)
     sRunAudioUs0 = gPortAudioUsTotal;
     free_run = getenv("SSB64_FREERUN") != NULL;
 #if defined(MIYOO)
+#if defined(PANDORY)
+    setenv("SSB64_SLEEPSAVE", "0", 0); /* the Miyoo's POWER button and idle saves: the cabinet has neither */
+#endif
     setenv("SSB64_PANEL", "0", 0); /* gfx/hh_lead.h: off unless asked for (=1). The pictures are as even without it (60 a second) */
 #endif
     /* SSB64_RENDER_EVERY=<n> (tests, with SSB64_FREERUN): only every nth tick's picture is drawn, the game itself
@@ -651,8 +659,10 @@ int main(int argc, char **argv)
          * before the first start's ROM read; SSB64_CPUCLOCK or cpuclock= in <data>/bench.cfg (MHz, 0 = leave it).
          * Put back at every exit (port_platform_quiesce, atexit). threads=1 in bench.cfg = SSB64_THREADS=1: the
          * renderer on one core (kit miyoo_worker.c reads the variable). */
+#if !defined(PANDORY) /* it writes the Miyoo's own clock registers */
         extern int miyoo_clock_boost_to(int mhz);
         miyoo_clock_boost_to(hh_cfg_switch("SSB64_CPUCLOCK", "cpuclock", -1));
+#endif
         if (hh_cfg_switch("SSB64_THREADS", "threads", 0) == 1) setenv("SSB64_THREADS", "1", 1);
     }
 #endif

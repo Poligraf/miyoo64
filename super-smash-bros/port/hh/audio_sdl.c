@@ -18,6 +18,9 @@
 #include "audio_out.h"
 #include "port.h"
 #include "hh_declick.h"
+#if defined(PANDORY)
+#include "pandory.h"
+#endif
 
 #define OUT_BLOCK 512                   /* SDL callback granularity, frames */
 #if defined(MIYOO)
@@ -60,6 +63,9 @@ static FILE *sOutDump;      /* SSB64_OUTDUMP=<file> (tests): what enters the rin
  * SSB64_DECLICK=0: as before (a hard mute, no fades, the ring dropped as the load's lock is released). */
 #define DECLICK_CUSHION (1024u * OUT_RATE / HH_AUDIO_RATE) /* 32 ms in output frames */
 static HhDeclick sDk;
+#if defined(PANDORY)
+static uint32_t sBigBuf;
+#endif
 static int sDeclick = 1;
 static volatile uint32_t sRingMin = UINT32_MAX; /* least frames queued at a callback that played (PERF) */
 
@@ -83,6 +89,9 @@ static void audio_callback(void *userdata, Uint8 *stream, int len)
     if (n < want) memset(out + n * 2, 0, (want - n) * 4);
     if (sDeclick) hhd_apply(&sDk, out, n, want, sMuted || sDk.hold); /* the fades (muted: down to silence) */
     else if (sMuted) memset(out, 0, (size_t)want * 4);
+#if defined(PANDORY)
+    pandory_volume_apply(out, (int)want * 2);
+#endif
     sRead += n;
 }
 
@@ -147,6 +156,12 @@ void hh_audio_init(void)
         const char *e = getenv("SSB64_DECLICK");
         sDeclick = !(e && e[0] == '0');
         hhd_init(&sDk, OUT_RATE, DECLICK_CUSHION);
+#if defined(PANDORY)
+        /* a device that gives a bigger buffer than asked for: the queue holds that much more */
+        sBigBuf = have.samples > OUT_BLOCK && have.samples <= 4096 ? have.samples - OUT_BLOCK : 0;
+        sDk.cushion += sBigBuf;
+        port_log_always("audio: %s, buffer %d frames, volume %d%%\n", SDL_GetCurrentAudioDriver(), have.samples, pandory_volume());
+#endif
     }
     sOpened = 1;
     SDL_PauseAudio(0);
@@ -284,6 +299,9 @@ uint32_t hh_audio_aim_frames(uint32_t *queued)
     if (!sOpened || sFixedMs == 0) return 0;
     aim_us = sGapMaxUs + sGapMaxUs / 4 + 16000;
     aim_us = aim_us < 50000 ? 50000 : aim_us > 150000 ? 150000 : aim_us;
+#if defined(PANDORY)
+    aim_us += (uint32_t)((uint64_t)sBigBuf * 1000000u / OUT_RATE);
+#endif
     if (sFixedMs > 0) aim_us = (uint32_t)sFixedMs * 1000u;
     *queued = to_game(sWrite - sRead); /* in the game's frames, as the aim */
     return (uint32_t)((uint64_t)HH_AUDIO_RATE * aim_us / 1000000u);

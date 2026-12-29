@@ -243,6 +243,9 @@ int gfx_sdl12_step_res_pct(int dir) { /* dir: -1 = smaller (next rung), +1 = lar
  * page 1 on the way out -- a normal exit and any crash. open/ioctl/close only,
  * so it is safe inside a signal handler. */
 static void fb_unpan(void) {
+#if defined(PANDORY)
+    return; /* SDL 2 on KMS: no fbdev pages to put back */
+#endif
     const int fd = open("/dev/fb0", O_RDWR);
     if (fd < 0) return;
     struct fb_var_screeninfo v;
@@ -303,6 +306,15 @@ static void fatal_handlers_install(void) {
     memset(&sa, 0, sizeof(sa));
     sa.sa_sigaction = fatal_handler;
     sa.sa_flags = SA_SIGINFO;
+#if defined(PANDORY)
+    {   /* its own stack, so that a stack overflow is reported too */
+        static uint64_t alt[2048];
+        stack_t ss;
+        memset(&ss, 0, sizeof(ss));
+        ss.ss_sp = alt; ss.ss_size = sizeof(alt);
+        if (sigaltstack(&ss, NULL) == 0) sa.sa_flags |= SA_ONSTACK;
+    }
+#endif
     sigemptyset(&sa.sa_mask);
     sigaction(SIGSEGV, &sa, NULL); sigaction(SIGBUS, &sa, NULL); sigaction(SIGFPE, &sa, NULL);
     sigaction(SIGILL, &sa, NULL);  sigaction(SIGABRT, &sa, NULL);
@@ -404,13 +416,20 @@ void port_test_menu_press(void) {
 
 static void gfx_sdl12_handle_events(void) {
     SDL_Event event;
+#if defined(PANDORY)
+    while (pandory_poll_event(&event, 0)) {
+#else
     while (SDL_PollEvent(&event)) {
+#endif
         switch (event.type) {
             case SDL_KEYDOWN:
                 if (event.key.keysym.sym == SDLK_ESCAPE) { /* MENU button (the Mini's SDL) */
                     { const u32 t0 = port_time_us();
                       present_acquire();
                       handheld_menu_run(sScreen);
+#if defined(PANDORY)
+                      pandory_input_reset();
+#endif
                       present_release();
                       PORT_PROF_ADD(PROF_SLEEP, port_time_us() - t0); }
                     sLastFrameMs = SDL_GetTicks(); /* don't count menu time as lag */
@@ -743,7 +762,9 @@ static void present_release(void) { if (sPresentLock) SDL_mutexV(sPresentLock); 
 int port_platform_quiesce(void) {
     SDL_PauseAudio(1);
 #if defined(MIYOO)
+#if !defined(PANDORY)
     miyoo_clock_restore(); /* the clock and governor the OS had (atexit does it too, for every other way out) */
+#endif
 #endif
     if (sPresentLock) {
         SDL_mutexP(sPresentLock);

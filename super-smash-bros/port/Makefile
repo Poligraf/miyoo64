@@ -45,6 +45,20 @@ ifeq ($(PLAT),miyoo)
   SDL_LIBS   := -L$(MM_SYSROOT)/usr/lib -Wl,-rpath-link,$(MM_SYSROOT)/usr/lib -lSDL -lpthread -lrt
   PLATDEF := -DTARGET_HANDHELD=1 -DHANDHELD=1 -DTARGET_MIYOO=1 -DMIYOO=1
   WM_SRC := hh/gfx/gfx_sdl12.c
+else ifeq ($(PLAT),pandory)
+  # Pandory DX arcade cabinet (RK3128: four Cortex-A7s at 1.2 GHz, 256 MB, 640x480, SDL 2.0.7, glibc 2.26): the Miyoo build's
+  # code (MIYOO stays defined: the 320x240 picture, the second core, the menu) with hh/pandory in place of its screen, keys
+  # and clock. PDX_ROOT: Poligraf/pandorydx-toolchain; SDL2_INC: a folder holding SDL2/SDL.h of SDL 2.0.7.
+  PDX_ROOT ?= /home/claude/pdx
+  SDL2_INC ?= /home/claude/sdl207/sdl2inc
+  PDX_LIBS := $(PDX_ROOT)/libraries_from_pandoradx
+  CROSS  := $(PDX_ROOT)/existing_toolchain_gcc_6.3.1_linaro/bin/arm-linux-gnueabihf-
+  ARCH   := -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -fno-PIC
+  OPT    ?= -O2
+  SDL_CFLAGS := -Ihh/pandory -I$(SDL2_INC) -D_REENTRANT -D_FILE_OFFSET_BITS=64
+  SDL_LIBS   := $(PDX_LIBS)/libSDL2-2.0.so.0 -Wl,-rpath-link,$(PDX_LIBS) -Wl,--allow-shlib-undefined -lpthread -lrt
+  PLATDEF := -DTARGET_HANDHELD=1 -DHANDHELD=1 -DTARGET_MIYOO=1 -DMIYOO=1 -DPANDORY=1
+  WM_SRC := hh/gfx/gfx_sdl12.c $(wildcard hh/pandory/*.c)
 else
   # 32-bit x86 so pointer/size_t widths and struct layouts match the device;
   # SSE (not x87) and no FMA contraction so floats match the device's VFP.
@@ -103,6 +117,9 @@ KIT_SRC   := kit/platform/savestate.c
 # the Miyoo Mini's own (the shared Miyoo kit KM1-KM3): the panel, the menu, the second core, the clock
 ifeq ($(PLAT),miyoo)
   KIT_SRC += kit/platform/miyoo_panel.c kit/platform/miyoo_menu.c kit/platform/miyoo_remap.c kit/platform/miyoo_worker.c kit/platform/miyoo_clock.c kit/platform/miyoo_sleepsave.c
+endif
+ifeq ($(PLAT),pandory)
+  KIT_SRC += kit/platform/miyoo_menu.c kit/platform/miyoo_remap.c kit/platform/miyoo_worker.c kit/platform/miyoo_sleepsave.c
 endif
 PORT_SRC  := $(wildcard hh/*.c hh/bs/*.c hh/n64/*.c) hh/gfx/gfx_pc.c hh/gfx/gfx_cc.c hh/gfx/gfx_soft.c $(WM_SRC) $(KIT_SRC)
 SRC       := $(GAME_SRC) $(ULTRA_SRC) $(PORT_SRC)
@@ -163,6 +180,13 @@ clean:
 
 -include $(OBJ:.o=.d)
 .PHONY: all objs clean
+
+# hh/pandory/tests/cabinet_test.c on the game's own objects (all but main.o)
+cabinet-test: $(OBJ)
+	$(CC) $(PORT_CFLAGS) -c hh/pandory/tests/cabinet_test.c -o $(BUILD)/cabinet_test.o
+	echo "const unsigned int port_build_stamp = 1;" | $(CC) $(ARCH) -x c -c - -o $(BUILD)/cabinet_stamp.o
+	$(CC) $(ARCH) $(LDFLAGS) -o $(BUILD)/cabinet_test $(filter-out %/hh/main.o,$(OBJ)) $(BUILD)/cabinet_test.o $(BUILD)/cabinet_stamp.o $(SDL_LIBS) -lm
+.PHONY: cabinet-test
 
 # Credits text -> encoded tables (generated from decomp source text, never ROM).
 CREDITS := staff titles info companies

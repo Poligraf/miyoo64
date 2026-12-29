@@ -7,6 +7,9 @@
 #if defined(MIYOO)
 #include "miyoo_remap.h"
 #endif
+#if defined(PANDORY)
+#include "pandory.h"
+#endif
 
 #define N64_A      0x8000
 #define N64_B      0x4000
@@ -65,6 +68,14 @@ void controller_sdl_key(int sc, bool down)
 /* MENU > CONTROLS (kit miyoo_remap.c): the layout below, in play, as the screen shows it; a remap moves the
  * pressed buttons, so every mode and chord here follows. */
 const struct miyoo_remap_row miyoo_remap_rows[] = {
+#if defined(PANDORY) /* the cabinet's six buttons, player 1's letters (player 2's are the same six places) */
+    { MR_A, MB_A, 0, 0, "ATTACK" },
+    { MR_B, MB_B, 0, 0, "SPECIAL" },
+    { MR_CUP, MB_X, 0, 0, "JUMP / COLOUR" },
+    { MR_Z, MB_Y, 0, 0, "SHIELD" },
+    { MR_R, MB_L1, 0, 0, "GRAB" },
+    { MR_TEXT, MB_R1, 0, 0, "WALK (HOLD)" },
+#else
     { MR_A, MB_A, 0, 0, "ATTACK" },
     { MR_B, MB_B, 0, 0, "SPECIAL" },
     { MR_Z, MB_Y, 0, 0, "SHIELD" },
@@ -78,12 +89,16 @@ const struct miyoo_remap_row miyoo_remap_rows[] = {
     { MR_CRIGHT, MB_R2, 0, 0, "COLOUR / JUMP" },
     { MR_STICK, MB_DPAD, 0, 0, "MOVE" },
     { MR_DPAD, MB_NONE, 0, 0, NULL },
+#endif
 };
 const int miyoo_remap_nrows = (int)(sizeof(miyoo_remap_rows) / sizeof(miyoo_remap_rows[0]));
 #endif
 
 void controller_handheld_key(int sym, int down)
 {
+#if defined(PANDORY)
+    (void)sym; (void)down; return; /* pandory_pad reads the cabinet's keys itself */
+#endif
 #if defined(MIYOO)
     sym = miyoo_remap_key(sym); /* MENU > CONTROLS */
 #endif
@@ -124,6 +139,10 @@ void hh_input_read(HhPad *pad)
     int mag = sKeys[K_R] ? STICK_HALF : STICK_FULL;
     int sx = 0, sy = 0;
     uint16_t b = 0;
+#if defined(PANDORY) /* player 1's buttons (hh/pandory/pandory_input.c); sKeys stays empty */
+    pandory_pad(0, pad);
+    b = pad->button; sx = pad->stick_x; sy = pad->stick_y;
+#endif
 
     if (sKeys[K_UP]) sy += mag;
     if (sKeys[K_DOWN]) sy -= mag;

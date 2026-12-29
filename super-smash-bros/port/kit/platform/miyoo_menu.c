@@ -46,8 +46,18 @@ extern void port_audio_out_set_muted(int muted);
 extern uint32_t *gfx_soft_get_framebuffer(int *w, int *h);
 extern void controller_handheld_key(int sym, int down) __attribute__((weak));
 
+#if defined(PANDORY)
+#include "pandory.h"
+enum { I_RESUME, I_SAVE, I_LOAD, I_CONTROLS, I_VOLUME, I_EXIT, I_COUNT };
+static const char *ITEM[I_COUNT] = { "RESUME", "SAVE STATE", "LOAD STATE", "CONTROLS", "VOLUME", "EXIT GAME" };
+#define MENU_H 418
+#define MENU_HINT "A: SELECT   B: BACK"
+#else
 enum { I_RESUME, I_SAVE, I_LOAD, I_CONTROLS, I_EXIT, I_COUNT };
 static const char *ITEM[I_COUNT] = { "RESUME", "SAVE STATE", "LOAD STATE", "CONTROLS", "EXIT GAME" };
+#define MENU_H 374
+#define MENU_HINT "A: SELECT   B/MENU: BACK"
+#endif
 #define SLOT_MIN 1
 #define SLOT_MAX 9
 
@@ -172,7 +182,7 @@ static void slot_label(char *buf, size_t n, int item) {
 
 static void compose_menu(int cur, int confirm) {
     SDL_BlitSurface(sBackup, NULL, sDraw, NULL);
-    const int pw = 420, ph = 374, px = (sDraw->w - pw) / 2, py = (sDraw->h - ph) / 2; /* centred (640x480 or the panel) */
+    const int pw = 420, ph = MENU_H, px = (sDraw->w - pw) / 2, py = (sDraw->h - ph) / 2; /* centred (640x480 or the panel) */
     panel(sDraw, px, py, pw, ph);
     text_centered(sDraw, py + 34, 3, HH_GAME_TITLE, C_TEXT);
     fill(sDraw, px + 30, py + 62, pw - 60, 2, C_EDGE);
@@ -189,10 +199,15 @@ static void compose_menu(int cur, int confirm) {
         text_centered(sDraw, info_y - 12, 2, buf, C_TEXT);
         text_centered(sDraw, info_y + 14, 2, confirm ? "ARE YOU SURE? (A)" : (au || savestate_slot_valid(sSlot)) ? "USED" : "FREE",
                       confirm ? C_SEL : C_DIM);
+#if defined(PANDORY)
+    } else if (cur == I_VOLUME) {
+        snprintf(buf, sizeof(buf), "<   %d%%   >", pandory_volume());
+        text_centered(sDraw, info_y, 2, buf, C_TEXT);
+#endif
     } else if (cur == I_EXIT && confirm) {
         text_centered(sDraw, info_y, 2, "ARE YOU SURE? (A)", C_SEL);
     } else {
-        text_centered(sDraw, info_y, 2, "A: SELECT   B/MENU: BACK", C_DIM);
+        text_centered(sDraw, info_y, 2, MENU_HINT, C_DIM);
     }
 }
 
@@ -297,6 +312,9 @@ void handheld_menu_run(struct SDL_Surface *screen_) {
                 cur = (cur + I_COUNT - 1) % I_COUNT; confirm = 0; dirty = 1;
                 break;
             case SDLK_LEFT:
+#if defined(PANDORY)
+                if (cur == I_VOLUME) { pandory_volume_step(-1); dirty = 1; }
+#endif
                 if (cur == I_SAVE || cur == I_LOAD) {
                     if (cur == I_LOAD && sAutoSel) { sAutoSel = 0; sSlot = SLOT_MAX; }
                     else if (cur == I_LOAD && sSlot == SLOT_MIN && AUTO_AVAILABLE()) sAutoSel = 1;
@@ -305,6 +323,9 @@ void handheld_menu_run(struct SDL_Surface *screen_) {
                 }
                 break;
             case SDLK_RIGHT:
+#if defined(PANDORY)
+                if (cur == I_VOLUME) { pandory_volume_step(1); dirty = 1; }
+#endif
                 if (cur == I_SAVE || cur == I_LOAD) {
                     if (cur == I_LOAD && sAutoSel) { sAutoSel = 0; sSlot = SLOT_MIN; }
                     else if (cur == I_LOAD && sSlot == SLOT_MAX && AUTO_AVAILABLE()) sAutoSel = 1;
@@ -337,6 +358,9 @@ void handheld_menu_run(struct SDL_Surface *screen_) {
         const uint32_t dt = SDL_GetTicks() - t0;
         if (dt < 1000 / FPS_MENU) SDL_Delay(1000 / FPS_MENU - dt);
     }
+#if defined(PANDORY)
+    pandory_volume_save();
+#endif
     /* EXIT GAME: muted through the exit save, as on the handheld */
     if (!exiting) port_audio_out_set_muted(0);
 }

@@ -85,9 +85,16 @@ void miyoo_worker_pin_self(int cpu) {
     sched_setaffinity(0, sizeof(set), &set);
 }
 
+#if defined(PANDORY) /* four cores: 0 and 1 are left to the interrupts, the sound and the picture thread */
+#define GAME_CORE (sysconf(_SC_NPROCESSORS_ONLN) >= 4 ? 2 : 0)
+#define WORKER_CORE (sysconf(_SC_NPROCESSORS_ONLN) >= 4 ? 3 : 1)
+#else
+#define GAME_CORE 0
+#define WORKER_CORE 1
+#endif
 static void *worker_main(void *unused) {
     (void) unused;
-    miyoo_worker_pin_self(1);
+    miyoo_worker_pin_self(WORKER_CORE);
     int seen = 0;
     for (;;) {
         spin_while_eq(&sSeq, seen, WORKER_SPIN_NS);
@@ -118,9 +125,9 @@ int miyoo_worker_start(void) {
     if (pthread_create(&t, &a, worker_main, NULL) != 0) { fprintf(stderr, "worker: off, pthread_create failed\n"); return 0; }
     pthread_attr_destroy(&a);
     pthread_detach(t);
-    miyoo_worker_pin_self(0);  /* the caller (the game thread) on core 0, the worker on core 1 */
+    miyoo_worker_pin_self(GAME_CORE);  /* the caller (the game thread) on one core, the worker on another */
     sReady = 1;
-    fprintf(stderr, "worker: on, %ld cores online (game thread on core 0, worker on core 1)\n", cores);
+    fprintf(stderr, "worker: on, %ld cores online (game thread on core %d, worker on core %d)\n", cores, GAME_CORE, WORKER_CORE);
     return 1;
 }
 

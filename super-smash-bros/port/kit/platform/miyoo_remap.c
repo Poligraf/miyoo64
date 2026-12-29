@@ -50,7 +50,11 @@ extern void MIYOO_REMAP_LOG(const char *fmt, ...);
 
 /* The Miyoo's SDL 1.2 key syms (the kits' miyoo_panel.h MIYOO_KEY_*), by MB_*. */
 static const int kSym[MB_REMAPPABLE + 1] = { 0, 32, 306, 304, 308, 101, 9, 116, 8, 13, 305 };
+#if defined(PANDORY) /* the cabinet's six buttons by player 1's letters; no L2 and R2 */
+static const char *const kName[MB_COUNT] = { "-", "A", "B", "C", "D", "E", "L2", "F", "R2", "START", "SELECT", "STICK" };
+#else
 static const char *const kName[MB_COUNT] = { "-", "A", "B", "X", "Y", "L1", "L2", "R1", "R2", "START", "SELECT", "D-PAD" };
+#endif
 #define SYM_MENU 27
 #define SYM_UP 273
 #define SYM_DOWN 274
@@ -64,6 +68,9 @@ static int sLoaded;
 
 static int mb_of_sym(int sym) {
     for (int b = 1; b <= MB_REMAPPABLE; b++)
+#if defined(PANDORY) /* Start and Select keep their work */
+        if (b < MB_START)
+#endif
         if (kSym[b] == sym) return b;
     return 0;
 }
@@ -276,6 +283,12 @@ static int icon_miyoo(int x, int cy, int b) {
         text_c(x + 14, cy + 1, 2, kName[b], b == MB_B ? C_INK : C_WHITE);
         return 27;
     case MB_L1: case MB_L2: case MB_R1: case MB_R2:
+#if defined(PANDORY)
+        circle(x + 13, cy, 13, edge);
+        circle(x + 13, cy, 12, grey);
+        text_c(x + 14, cy + 1, 2, kName[b], C_WHITE);
+        return 27;
+#endif
         rrect(x, cy - 12, 44, 24, 8, edge);
         rrect(x + 1, cy - 11, 42, 22, 7, grey);
         text_c(x + 22, cy + 1, 2, kName[b], C_WHITE);
@@ -360,6 +373,13 @@ static int row_using(int logical, int skip) {
     return -1;
 }
 
+#if defined(PANDORY)
+#define REMAP_HERE "BUTTON"
+#define REMAP_PRESS "PRESS THE NEW BUTTON  1+2: CANCEL"
+#else
+#define REMAP_PRESS "PRESS THE NEW BUTTON  MENU: CANCEL"
+#define REMAP_HERE "MIYOO"
+#endif
 enum { M_BROWSE, M_LISTEN, M_SWAP, M_RESET };
 #define VIS 11   /* rows on the screen at once */
 #define ROW_H 30
@@ -375,7 +395,7 @@ static void compose(SDL_Surface *draw, SDL_Surface *backdrop, int cur, int top, 
     text_c(px + pw / 2, py + 26, 3, MIYOO_REMAP_TRANSLATE("CONTROLS"), C_TEXT);
     rect(px + 30, py + 48, pw - 60, 2, C_EDGE);
     text(px + 30, py + 54, 1, "N64", C_DIM);
-    text(px + pw - 30 - text_w("MIYOO", 1), py + 54, 1, "MIYOO", C_DIM);
+    text(px + pw - 30 - text_w(REMAP_HERE, 1), py + 54, 1, REMAP_HERE, C_DIM);
     for (int v = 0; v < VIS && top + v < n; v++) {
         const int i = top + v, cy = py + 80 + v * ROW_H;
         const int sel = i == cur;
@@ -410,7 +430,7 @@ static void compose(SDL_Surface *draw, SDL_Surface *backdrop, int cur, int top, 
     char buf[64];
     const int fy = py + ph - 24;
     if (mode == M_LISTEN) {
-        text_c(px + pw / 2, fy, 2, MIYOO_REMAP_TRANSLATE("PRESS THE NEW BUTTON  MENU: CANCEL"), C_SEL);
+        text_c(px + pw / 2, fy, 2, MIYOO_REMAP_TRANSLATE(REMAP_PRESS), C_SEL);
     } else if (mode == M_SWAP) {
         /* the row has no button to give back: the other row is left without one */
         const char *action = map_inv(row_out(&miyoo_remap_rows[cur])) ? "SWAP WITH" : "TAKE FROM";

@@ -105,15 +105,21 @@ s32 osPiStartDma(OSIoMesg *mb, s32 pri, s32 direction, u32 devAddr, void *dramAd
 }
 
 /* ---- controllers: port 1 is the handheld; ports 2-4 are empty ---- */
+#if defined(PANDORY)
+#define HH_PADS 2 /* the cabinet: port 1 and port 2 (hh/pandory/pandory_input.c) */
+extern void pandory_pad(int player, HhPad *pad);
+#else
+#define HH_PADS 1
+#endif
 s32 osContInit(OSMesgQueue *mq, u8 *bitpattern, OSContStatus *status)
 {
     (void)mq;
     for (int i = 0; i < MAXCONTROLLERS; i++) {
-        status[i].type = (i == 0) ? CONT_TYPE_NORMAL : 0;
+        status[i].type = (i < HH_PADS) ? CONT_TYPE_NORMAL : 0;
         status[i].status = 0;
-        status[i].errno = (i == 0) ? 0 : CONT_NO_RESPONSE_ERROR;
+        status[i].errno = (i < HH_PADS) ? 0 : CONT_NO_RESPONSE_ERROR;
     }
-    *bitpattern = 1;
+    *bitpattern = (1 << HH_PADS) - 1;
     return 0;
 }
 
@@ -139,6 +145,13 @@ void osContGetReadData(OSContPad *pads)
     pads[0].stick_x = p.stick_x;
     pads[0].stick_y = p.stick_y;
     pads[0].errno = 0;
+#if defined(PANDORY)
+    pandory_pad(1, &p);
+    pads[1].button = p.button;
+    pads[1].stick_x = p.stick_x;
+    pads[1].stick_y = p.stick_y;
+    pads[1].errno = 0;
+#endif
 }
 
 /* ---- no Rumble Pak ---- */
