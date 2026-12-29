@@ -1231,6 +1231,11 @@ static void tr_job(void *arg) {
 }
 static int sTrMin3Px SAVESTATE_EXCLUDE;
 static int sTrMinPx SAVESTATE_EXCLUDE = -1, sTrWorker SAVESTATE_EXCLUDE = -1;
+/* SSB64_SLOWLOG (main.c): what one picture drew, by the counters between the mark at its start and the note at its end */
+static uint32_t sAllTris SAVESTATE_EXCLUDE, sMarkTris SAVESTATE_EXCLUDE;
+static uint64_t sAllPx SAVESTATE_EXCLUDE, sMarkPx SAVESTATE_EXCLUDE;
+void gfx_soft_slow_mark(void) { sMarkTris = sAllTris; sMarkPx = sAllPx; }
+int gfx_soft_slow_note(char *buf, int n) { return snprintf(buf, n, "3D triangles %u, %u pixels", sAllTris - sMarkTris, (unsigned)(sAllPx - sMarkPx)); }
 static uint32_t sTrTris SAVESTATE_EXCLUDE, sTrSplits SAVESTATE_EXCLUDE; /* the PERF line's split counts */
 static uint64_t sTrPx SAVESTATE_EXCLUDE, sTrSplitPx SAVESTATE_EXCLUDE;
 /* main.c's PERF line: this window's split triangles, the split share of the NEON rows' pixels, the worker's jobs and
@@ -1269,6 +1274,7 @@ static uint32_t tri_rows_mt(const TriRows *trr, const CmTri *cmt, int flat, int 
         px = flat ? tri_rows_f(trr, miny, maxy, 1) : tri_rows_s(trr, miny, maxy, 1);
     }
     sTrTris++; sTrPx += px;
+    sAllTris++; sAllPx += px;
     return px;
 }
 #endif

@@ -31,7 +31,21 @@
 #include "hh_game.h"
 #include "savestate.h"
 
-#define HH_MAX_DROPS 3
+#define HH_MAX_DROPS_DEFAULT 3
+/* SSB64_FRAMESKIP=<n>: pictures left out in a row when the game is late (0 = never, up to 6; default 3) */
+static int sMaxDrops = -1;
+static int max_drops(void)
+{
+    if (sMaxDrops < 0) {
+        const char *e = getenv("SSB64_FRAMESKIP");
+        sMaxDrops = e && e[0] ? atoi(e) : HH_MAX_DROPS_DEFAULT;
+        if (sMaxDrops < 0) sMaxDrops = 0;
+        if (sMaxDrops > 6) sMaxDrops = 6;
+        port_log_always("SSB64: frame skip: %s (%d in a row at most; SSB64_FRAMESKIP=0 turns it off)\n", sMaxDrops ? "on" : "off", sMaxDrops);
+    }
+    return sMaxDrops;
+}
+#define HH_MAX_DROPS max_drops()
 static int sRenderEvery = 1; /* SSB64_RENDER_EVERY (tests) */
 #include "romdata.h"
 #include "audio_out.h"
@@ -288,6 +302,9 @@ static void render_pending(void)
     void *dl = sPendingDL;
     uint32_t t0 = port_time_us();
     sPendingDL = NULL;
+#if defined(PANDORY)
+    { extern void gfx_soft_slow_mark(void); gfx_soft_slow_mark(); }
+#endif
     gfx_start_frame();
     gfx_run(dl);
     gfx_end_frame();
@@ -300,6 +317,18 @@ static void render_pending(void)
     {
         uint32_t now = port_time_us(), dt = now - t0;
         PORT_PROF_ADD(PROF_GFX, dt);
+#if defined(PANDORY)
+        { /* SSB64_SLOWLOG=<ms>: every picture that took longer, with the tick, for finding what is slow (tests) */
+            static int sSlowMs = -2;
+            if (sSlowMs == -2) { const char *e = getenv("SSB64_SLOWLOG"); sSlowMs = e && e[0] ? atoi(e) : -1; }
+            if (sSlowMs >= 0 && dt > (uint32_t)sSlowMs * 1000u) {
+                extern int gfx_soft_slow_note(char *buf, int n);
+                char b[160];
+                gfx_soft_slow_note(b, sizeof b);
+                port_log_always("SLOW tick %d: picture %u us (r3d %u r2d %u) %s\n", sFrameCount, dt, gPortProfLast[PROF_R3D], gPortProfLast[PROF_R2D], b);
+            }
+        }
+#endif
         sRunGfxUs += dt;
         if (sLastPresentUs != 0 && sIntervalCount < BENCH_MAX_FRAMES) {
             uint32_t iv = (now - sLastPresentUs) / 100;
