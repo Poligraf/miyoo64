@@ -29,6 +29,10 @@ endif
 ifeq ($(PROBE),1)
   BUILD := $(BUILD)-probe
 endif
+# PGO=gen, then PGO=use (PLAT=pandory; hh/pandory/pgo.sh does both): built for what real fights do. Own build dirs.
+ifneq ($(PGO),)
+  BUILD := $(BUILD)-pgo-$(PGO)
+endif
 TARGET   := $(BUILD)/ssb64
 
 ifeq ($(PLAT),miyoo)
@@ -85,6 +89,12 @@ endif
 # the crash sweep's build (an index past a fixed-size array, stack and heap overruns); asan-globals=0 keeps the layout.
 ifneq ($(SAN),)
   ARCH += $(SAN) -fno-omit-frame-pointer
+endif
+ifeq ($(PGO),gen)
+  ARCH += -fprofile-generate
+endif
+ifeq ($(PGO),use)
+  ARCH += -fprofile-use -fprofile-correction -Wno-missing-profile -Wno-coverage-mismatch
 endif
 CC := $(CROSS)gcc
 
