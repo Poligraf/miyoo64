@@ -26,8 +26,8 @@ from your own ROM (`SSB64_ROM=<rom> SSB64_DATA=<folder>`). It draws the same pic
 | `SDL/SDL.h` | the kit's SDL 1.2 calls on SDL 2.0.7 |
 | `dist/` | launcher, player's README, licences |
 
-Threads: the game (logic and drawing, core 2), its two helpers (cores 3 and 1: every second or third row of a triangle, bands of the
-stages' backdrops), the present thread (hands pictures over), the picture thread (GL), SDL's sound callback. The helpers draw the
+Threads: the game (logic, setting triangles up, core 2), its two helpers (cores 3 and 1: they draw the queued triangles, `tq` in
+`hh/gfx/gfx_soft.c`, and bands of the stages' backdrops), the present thread (hands pictures over), the picture thread (GL), SDL's sound callback. The helpers draw the
 same pixels as one core does: `tests/pictures_test.py <exe> <exe> <folder> 900 0,1,2,3,4,5,6,7,8 SSB64_THREADS=1`.
 
 ## Tests
@@ -38,6 +38,7 @@ All run on a PC; the ones marked * need `romdata.bin`.
     DATA=<folder> sh tests/buttons_test.sh     # * also in a real two-player fight (make PLAT=pandory PROBE=1)
     sh tests/scaling_test.sh          # every screen size, pixel by pixel; MUTANT=1: must fail
     sh tests/thread_test.sh           # the screen thread under ThreadSanitizer, 50 starts and stops
+    sh tests/queue_test.sh <exe before> <folder>   # * the triangle queue with dawdling helpers, and two broken builds
     sh tests/vblank_test.sh           # the pacing on a pretend display
     sh tests/launcher_test.sh         # the launcher on a pretend card, without a ROM
     (cd tests && gcc -w -I../../.. addrset_test.c -o ../../../build/addrset_test && ../../../build/addrset_test)   # address tables

@@ -1,17 +1,22 @@
 """pictures_test.py <exe A> <exe B> <folder with romdata.bin> [ticks] [stages] [env for B: NAME=value ...]
-The same fights (four computer players, every stage) by two builds or two settings, under qemu: every picture and the sound must be
+The same fights (four computer players, every stage), the opening, the menus and a 1P fight by two builds or two settings, under qemu: every picture and the sound must be
 the same, byte for byte. With the same exe twice and SSB64_THREADS=1 for B: two cores against one."""
 import concurrent.futures, hashlib, os, shutil, subprocess, sys, tempfile
 a, b, data = map(os.path.abspath, sys.argv[1:4])
 rest = [x for x in sys.argv[4:] if '=' not in x]; envb = dict(x.split('=', 1) for x in sys.argv[4:] if '=' in x)
 ticks = int(rest[0]) if rest else 1200
-stages = [int(c) for c in rest[1].split(',')] if len(rest) > 1 else list(range(9))
+# a stage 0-8, or: opening (the attract mode from the start), menus (the pad's own pushes through the menus), 1p (a 1P game fight)
+SCENES = dict(opening=(4000, 40, {}), menus=(2600, 20, {'SSB64_AUTO': '1'}), onep=(1500, 20, {'SSB64_START_SCENE': '52', 'SSB64_SPGAME_STAGE': '10', 'SSB64_SPGAME_FKIND': '2'}))
+stages = [int(c) if c.isdigit() else c for c in rest[1].split(',')] if len(rest) > 1 else [*range(9), *SCENES]
 PDX = os.environ.get('PDX', '/opt/pandorydx')
 def run(exe, stage, extra):
     d = tempfile.mkdtemp(prefix='ssb-pic-', dir=os.environ.get('WORK'))
     os.symlink(data + '/romdata.bin', d + '/romdata.bin'); os.mkdir(d + '/p')
     e = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='disk', SDL_DISKAUDIOFILE='/dev/null', SSB64_DATA=d, SSB64_FREERUN='1', SSB64_TESTCLOCK='1', SSB64_PIN='0',
-             SSB64_FRAMES=str(ticks), SSB64_RENDER_EVERY='20', SSB64_DUMP=d + '/p', SSB64_DUMP_EVERY='1', SSB64_PCM=d + '/pcm', SSB64_AUDIOAIM='0', SSB64_BENCH=str(stage), **extra)
+             SSB64_FRAMES=str(ticks), SSB64_RENDER_EVERY='20', SSB64_DUMP=d + '/p', SSB64_DUMP_EVERY='1', SSB64_PCM=d + '/pcm', SSB64_AUDIOAIM='0')
+    if stage in SCENES: e['SSB64_FRAMES'], e['SSB64_RENDER_EVERY'] = str(SCENES[stage][0]), str(SCENES[stage][1]); e.update(SCENES[stage][2])
+    else: e['SSB64_BENCH'] = str(stage)
+    e.update(extra)
     r = subprocess.run(['qemu-arm-static', '-L', PDX + '/ports/.sysroot', '-E', f'LD_LIBRARY_PATH={PDX}/libraries_from_pandoradx', exe], env=e, capture_output=True, text=True, timeout=300)
     h = {f: hashlib.md5(open(f'{d}/p/{f}', 'rb').read()).hexdigest() for f in sorted(os.listdir(d + '/p'))}
     pcm = hashlib.md5(open(d + '/pcm', 'rb').read()).hexdigest() if os.path.exists(d + '/pcm') else None

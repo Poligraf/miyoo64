@@ -49,6 +49,16 @@ static uint32_t *sFB SAVESTATE_EXCLUDE;  /* ARGB8888 (malloc'd -- keep live over
 static uint16_t *sZB SAVESTATE_EXCLUDE;  /* 0..65535, larger = farther (malloc'd) */
 static int sW SAVESTATE_EXCLUDE, sH SAVESTATE_EXCLUDE;
 static uint32_t *sNatFB SAVESTATE_EXCLUDE; /* native target (defined with the frame section) */
+#if defined(PANDORY) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+/* The triangle queue (below, "tq"): triangles handed over may still be on their way into the picture. Everything else that
+ * reads or writes the colour or depth buffers, or rewrites texture memory, waits for them first. */
+#define HH_TQ 1
+static int sTqOpen SAVESTATE_EXCLUDE;
+static void tq_drain(void);
+static inline void tq_flush(void) { if (sTqOpen) tq_drain(); }
+#else
+static inline void tq_flush(void) { }
+#endif
 
 
 /* -------------------------------------------------------------- textures --- */
@@ -1006,7 +1016,7 @@ cm_row_neon(const CmTri *T, uint32_t *fb, uint16_t *zp, int n,
         if (persp) rw_b = (sw_b > 1e-12f) ? 1.0f / sw_b : 0.0f;                                         \
         const float32x2_t zc = vmin_f32(vmax_f32(vdup_lane_f32(vget_low_f32(A), 0), vdup_n_f32(-1.0f)), vdup_n_f32(2.0f)); \
         int32_t zq = vget_lane_s32(vcvt_s32_f32(vmul_n_f32(zc, 65535.0f * 256.0f)), 0);                  \
-        if (MODE == 0 && T->zskip > 0 && span >= 4) { /* SSB64_ZSKIP: wholly behind the stored depths? */ \
+        if (MODE == 0 && *zs > 0 && span >= 4) { /* SSB64_ZSKIP: wholly behind the stored depths? */ \
             const int uz0 = clamp16_sh8(zq), uz1 = clamp16_sh8(zq + (span - 1) * zdq);                  \
             uint16x4_t m4;                                                                              \
             if (span >= 8) { const uint16x8_t m8 = vmaxq_u16(vld1q_u16(zp), vld1q_u16(zp + span - 8));  \
@@ -1014,12 +1024,12 @@ cm_row_neon(const CmTri *T, uint32_t *fb, uint16_t *zp, int n,
             else m4 = vmax_u16(vld1_u16(zp), vld1_u16(zp + span - 4));                                   \
             m4 = vpmax_u16(m4, m4); m4 = vpmax_u16(m4, m4);                                             \
             if ((uz0 < uz1 ? uz0 : uz1) > (int)vget_lane_u16(m4, 0) + zbias) {                          \
-                T->zskip = 4;                                                                           \
+                *zs = 4;                                                                           \
                 A = An; B = Bn; rw = rw_b;                                                              \
                 fb += span; zp += span; n -= span;                                                      \
                 continue;                                                                               \
             }                                                                                           \
-            T->zskip--;                                                                                 \
+            (*zs)--;                                                                                \
         }                                                                                               \
         const float32x2_t uv = vget_low_f32(vextq_f32(B, B, 1)); /* { u/w, v/w } */                     \
         float32x2_t ua, du; /* { u_a, v_a }, { du, dv } */                                              \
@@ -1043,7 +1053,7 @@ cm_row_neon(const CmTri *T, uint32_t *fb, uint16_t *zp, int n,
         fb = end; zp += span; n -= span;                                                                \
     }
 static void __attribute__((noinline))
-cm_row_neon_v(CmTri *T, uint32_t *fb, uint16_t *zp, int n, float32x4_t A, float32x4_t B, float rw) {
+cm_row_neon_v(const CmTri *T, int *const zs, uint32_t *fb, uint16_t *zp, int n, float32x4_t A, float32x4_t B, float rw) {
     const uint16x4_t a255 = vcreate_u16(0x00FF000000000000ull); /* lane 3 (A) = 255: argb(..., 255) */
     const void *const px = T->px;
     const uint32_t *const px32 = (const uint32_t *)px;
@@ -1139,6 +1149,7 @@ tri_rows_t(const TriRows *T, int y, const int maxy, const int FLAT TR_STEP_PARAM
     const float32x4_t D3 = { w0dx, w1dx, w2dx, 0.0f };
     const OwnTri *const own = T->own;
     uint32_t px = 0;
+    int zs = T->cmt->zskip; /* SSB64_ZSKIP's run of misses: these rows' own (it only decides what is tested) */
     for (; y < maxy; TR_YNEXT) {
         const float py = y + 0.5f;
         const float b0 = (e0c - (py - e0y) * e0x) * inv_area;
@@ -1196,13 +1207,14 @@ tri_rows_t(const TriRows *T, int y, const int maxy, const int FLAT TR_STEP_PARAM
         const float sw = vgetq_lane_f32(B, 3);
         const float rw = T->persp ? ((sw > 1e-12f) ? 1.0f / sw : 0.0f) : 0.0f;
         const int idx = y * T->sw + xs;
-        if (T->vec) cm_row_neon_v(T->cmt, T->fbuf + idx, T->zb + idx, n, A, B, rw);
+        if (T->vec) cm_row_neon_v(T->cmt, &zs, T->fbuf + idx, T->zb + idx, n, A, B, rw);
         else cm_row_neon(T->cmt, T->fbuf + idx, T->zb + idx, n, vgetq_lane_f32(A, 0), vgetq_lane_f32(A, 3),
                          vgetq_lane_f32(A, 2), vgetq_lane_f32(A, 1), vgetq_lane_f32(B, 0), vgetq_lane_f32(B, 1),
                          vgetq_lane_f32(B, 2), sw, rw);
     }
     return px;
 }
+static inline void trr_set_cmt(TriRows *t, CmTri *c) { t->cmt = c; }
 static uint32_t __attribute__((noinline)) tri_rows_f(const TriRows *T, int y, int maxy TR_STEP_PARAM) { return tri_rows_t(T, y, maxy, 1 TR_STEP_ARG(ystep)); }
 static uint32_t __attribute__((noinline)) tri_rows_s(const TriRows *T, int y, int maxy TR_STEP_PARAM) { return tri_rows_t(T, y, maxy, 0 TR_STEP_ARG(ystep)); }
 #if defined(MIYOO)
@@ -1250,6 +1262,122 @@ int gfx_soft_mt_line(char *buf, int n) {
     sTrPx = sTrSplitPx = 0;
     return r;
 }
+#if defined(HH_TQ)
+/* tq: the triangles of the NEON rows in a queue. Splitting one triangle after the other, every core waited for the others at
+ * each of them, and all of a triangle's setup ran while the helpers waited. Here this core only sets a triangle up and puts
+ * it in the queue; the helpers draw. The picture's rows are in classes (bands of TQ_BAND rows, every TQ_CLASSES-th band the
+ * same class); a free core takes a class and draws its rows of all triangles queued so far, in their order, so each pixel
+ * gets the same writes in the same order as with one core, and nothing one class writes is read by another. This core joins
+ * in when the queue is full or has to be empty (tq_flush). A triangle's record holds all its rows need; the textures behind
+ * it stay as they are while it is queued (texman_clear and the blended textures flush).
+ * SSB64_TQ=0: the split triangle by triangle, as before. */
+#define TQ_LEN 64
+#define TQ_BAND_SHIFT 3
+#define TQ_CLASSES 6
+typedef struct { TriRows trr; CmTri cmt; OwnTri own; int flat, miny, maxy; unsigned mask; } TqTri;
+typedef struct { volatile unsigned done; volatile int taken; uint32_t px; char pad[52]; } TqClass;
+static TqTri sTq[TQ_LEN] SAVESTATE_EXCLUDE;
+static TqClass sTqC[TQ_CLASSES] SAVESTATE_EXCLUDE;  /* done: triangles this class is through with; px: under taken */
+static volatile unsigned sTqHead SAVESTATE_EXCLUDE; /* triangles queued, ever */
+static volatile int sTqClosed SAVESTATE_EXCLUDE;    /* no more are coming: the helpers go when nothing is left to take */
+static int sTqHelpers SAVESTATE_EXCLUDE;            /* helpers at work on this batch */
+static uint32_t sTqArea SAVESTATE_EXCLUDE;          /* the batch's size so far (bounding boxes) */
+#if defined(PANDORY_PROBE)
+/* tests (probe build): SSB64_TQDELAY=<n>: a helper dawdles before about one triangle in n, so that whatever does not wait for
+ * the queue shows in the picture */
+static void tq_dawdle(unsigned n) {
+    static int d = -1;
+    if (d < 0) { const char *e = getenv("SSB64_TQDELAY"); d = e ? atoi(e) : 0; }
+    if (d > 0 && (n * 2654435761u >> 16) % (unsigned)d == 0) { const uint32_t t = port_time_us(); while (port_time_us() - t < 300) { } }
+}
+#else
+#define tq_dawdle(n) ((void)0)
+#endif
+static uint32_t tq_draw(const TqTri *t, int k) {
+    uint32_t px = 0;
+    int b = t->miny >> TQ_BAND_SHIFT;
+    const int last = (t->maxy - 1) >> TQ_BAND_SHIFT;
+    b += (k - b % TQ_CLASSES + TQ_CLASSES) % TQ_CLASSES;
+    for (; b <= last; b += TQ_CLASSES) {
+        int y0 = b << TQ_BAND_SHIFT, y1 = y0 + (1 << TQ_BAND_SHIFT);
+        if (y0 < t->miny) y0 = t->miny;
+        if (y1 > t->maxy) y1 = t->maxy;
+        px += t->flat ? tri_rows_f(&t->trr, y0, y1, 1) : tri_rows_s(&t->trr, y0, y1, 1);
+    }
+    return px;
+}
+/* takes the classes that have something to do, from `first` on, one after the other; 0: there was nothing to take */
+static int tq_work(int first, int helper) {
+    int did = 0;
+    for (int i = 0, k = first; i < TQ_CLASSES; i++, k = k + 1 == TQ_CLASSES ? 0 : k + 1) {
+        TqClass *const c = &sTqC[k];
+        if (c->done == __atomic_load_n(&sTqHead, __ATOMIC_ACQUIRE) || c->taken) continue;
+        if (__atomic_exchange_n(&c->taken, 1, __ATOMIC_ACQUIRE)) continue;
+        unsigned d = c->done;
+        const unsigned h = __atomic_load_n(&sTqHead, __ATOMIC_ACQUIRE);
+        uint32_t px = 0;
+        while (d != h) {
+            const TqTri *const t = &sTq[d % TQ_LEN];
+            if (t->mask >> k & 1u) { if (helper) tq_dawdle(d * 8 + (unsigned)k); px += tq_draw(t, k); }
+            __atomic_store_n(&c->done, ++d, __ATOMIC_RELEASE);
+        }
+        c->px += px;
+        __atomic_store_n(&c->taken, 0, __ATOMIC_RELEASE);
+        did = 1;
+    }
+    return did;
+}
+static void tq_helper(void *arg) {
+    const int first = (int)(intptr_t)arg;
+    for (;;) {
+        const int closed = __atomic_load_n(&sTqClosed, __ATOMIC_ACQUIRE); /* read before looking: then nothing can be missed */
+        if (tq_work(first, 1)) continue;
+        if (closed) return; /* what is left is in another core's hands */
+        __asm__ __volatile__("yield");
+    }
+}
+/* every class through with the triangle `n` - 1 */
+static int tq_done(unsigned n) {
+    for (int k = 0; k < TQ_CLASSES; k++) if ((int)(__atomic_load_n(&sTqC[k].done, __ATOMIC_ACQUIRE) - n) < 0) return 0;
+    return 1;
+}
+static void tq_drain(void) {
+    const unsigned h = sTqHead;
+    if (sTqHelpers) __atomic_store_n(&sTqClosed, 1, __ATOMIC_RELEASE);
+    while (!tq_done(h)) if (!tq_work(0, 0)) __asm__ __volatile__("yield");
+    for (int i = 0; i < sTqHelpers; i++) miyoo_worker_wait_on(i);
+    sTqClosed = 0; sTqHelpers = 0; sTqArea = 0; sTqOpen = 0;
+    for (int k = 0; k < TQ_CLASSES; k++) { sTrPx += sTqC[k].px; sTrSplitPx += sTqC[k].px; sAllPx += sTqC[k].px; sTqC[k].px = 0; }
+}
+static int sTqOn SAVESTATE_EXCLUDE = -1;
+static bool tq_on(void) {
+    if (sTqOn < 0) { const char *e = getenv("SSB64_TQ"); sTqOn = !(e && e[0] == '0'); }
+    return sTqOn != 0;
+}
+/* the record for the next triangle, to be filled in place (nothing is queued until tq_put) */
+static TqTri *tq_slot(void) {
+    while (!tq_done(sTqHead - (TQ_LEN - 1))) if (!tq_work(0, 0)) __asm__ __volatile__("yield");
+    return &sTq[sTqHead % TQ_LEN];
+}
+static void tq_put(TqTri *t) {
+    const int b0 = t->miny >> TQ_BAND_SHIFT, b1 = (t->maxy - 1) >> TQ_BAND_SHIFT;
+    unsigned m = 0;
+    if (b1 - b0 >= TQ_CLASSES - 1) m = (1u << TQ_CLASSES) - 1;
+    else for (int b = b0; b <= b1; b++) m |= 1u << (b % TQ_CLASSES);
+    t->mask = m;
+    sTqOpen = 1;
+    __atomic_store_n(&sTqHead, sTqHead + 1, __ATOMIC_RELEASE);
+    sTrTris++; sTrSplits++; sAllTris++;
+    if (!sTqHelpers) { /* a batch of a few pixels is not worth calling anybody */
+        sTqArea += (uint32_t)((t->trr.maxx - t->trr.minx) * (t->maxy - t->miny));
+        if (sTqArea >= 512) {
+            if (sTrWorker < 0) sTrWorker = miyoo_worker_start();
+            sTqHelpers = miyoo_worker_count();
+            for (int i = 0; i < sTqHelpers; i++) miyoo_worker_run_on(i, tq_helper, (void *)(intptr_t)((i + 1) * TQ_CLASSES / 3));
+        }
+    }
+}
+#endif
 static uint32_t tri_rows_mt(const TriRows *trr, const CmTri *cmt, int flat, int miny, int maxy, float area) {
     uint32_t px;
     if (sTrMinPx < 0) { const char *e = getenv("SSB64_SPLIT"); sTrMinPx = e && e[0] ? atoi(e) : TR_SPLIT_PX;
@@ -1436,7 +1564,14 @@ static int raster_tri(const SoftVtx *v0, const SoftVtx *v1, const SoftVtx *v2, b
     const bool cm_rows = sCmNeon && tex && !fogtri && (use_bilin || !sUiMode || gfx_soft_hud_box <= 0) &&
                          ((ztest && cm_mod) || (!ztest && texonly && !sUseAlpha) || (!ztest && cm_mod && sCmNoZ) ||
                           (cm_tint && (ztest || sCmNoZ)));
+#if defined(HH_TQ) /* set up in the queue's own record */
+    TqTri *const tq = cm_rows && gfx_soft_fastrows && tq_on() ? tq_slot() : NULL;
+    CmTri cmt_own;
+    CmTri *const pcmt = tq ? &tq->cmt : &cmt_own;
+#define cmt (*pcmt)
+#else
     CmTri cmt;
+#endif
     if (cm_rows) {
         const int32_t d[4] = { bdq, gdq, rdq, adq };
         cmt.px = texpx; cmt.w = tw; cmt.h = th; cmt.ws = ws; cmt.wt = wt; cmt.mu = tmask_u; cmt.mv = tmask_v; cmt.t16 = t16;
@@ -1467,7 +1602,13 @@ static int raster_tri(const SoftVtx *v0, const SoftVtx *v1, const SoftVtx *v2, b
     const float e1c = (fx - v2->x) * (v0->y - v2->y), e1x = v0->x - v2->x, e1y = v2->y; /* edge(v2,v0) */
     const float e2c = (fx - v0->x) * (v1->y - v0->y), e2x = v1->x - v0->x, e2y = v0->y; /* edge(v0,v1) */
     uint32_t tri_px = 0; /* span pixels of this triangle (<= 57,600); folded into the global once below */
+#if defined(HH_TQ)
+    OwnTri oe_own;
+    OwnTri *const poe = tq ? &tq->own : &oe_own;
+#define oe (*poe)
+#else
     OwnTri oe; /* SSB64_FILLRULE: the owned-edge test (see own_edge) */
+#endif
     const bool own = sOwnTri;
     if (own) {
         const float s = area > 0.0f ? 1.0f : -1.0f;
@@ -1475,7 +1616,13 @@ static int raster_tri(const SoftVtx *v0, const SoftVtx *v1, const SoftVtx *v2, b
     }
 #if defined(HH_CM_NEON)
     if (cm_rows && gfx_soft_fastrows) { /* SSB64_FASTROWS: every row in tri_rows */
+#if defined(HH_TQ)
+        TriRows trr_own;
+        TriRows *const ptrr = tq ? &tq->trr : &trr_own;
+#define trr (*ptrr)
+#else
         TriRows trr;
+#endif
         trr.va0 = (float32x4_t){ z0, bl0, g0, r0 }; trr.vb0 = (float32x4_t){ a0, uw0, vw0, iw0 };
         trr.va1 = (float32x4_t){ z1, bl1, g1, r1 }; trr.vb1 = (float32x4_t){ a1, uw1, vw1, iw1 };
         trr.va2 = (float32x4_t){ z2, bl2, g2, r2 }; trr.vb2 = (float32x4_t){ a2, uw2, vw2, iw2 };
@@ -1487,8 +1634,12 @@ static int raster_tri(const SoftVtx *v0, const SoftVtx *v1, const SoftVtx *v2, b
         trr.ek[0] = w0dx > 0.0f ? 0 : w0dx < 0.0f ? 1 : 2;
         trr.ek[1] = w1dx > 0.0f ? 0 : w1dx < 0.0f ? 1 : 2;
         trr.ek[2] = w2dx > 0.0f ? 0 : w2dx < 0.0f ? 1 : 2;
-        trr.own = own ? &oe : NULL; trr.fbuf = fbuf; trr.zb = zb; trr.cmt = &cmt;
-#if defined(MIYOO)
+        trr.own = own ? &oe : NULL; trr.fbuf = fbuf; trr.zb = zb; trr_set_cmt(&trr, &cmt);
+#if defined(HH_TQ)
+        if (tq) { tq->flat = flat; tq->miny = miny; tq->maxy = maxy; tq_put(tq); return 0; }
+#undef trr
+        return (int)tri_rows_mt(ptrr, pcmt, flat, miny, maxy, area);
+#elif defined(MIYOO)
         return (int)tri_rows_mt(&trr, &cmt, flat, miny, maxy, area);
 #else
         return (int)(flat ? tri_rows_f(&trr, miny, maxy) : tri_rows_s(&trr, miny, maxy));
@@ -1496,6 +1647,7 @@ static int raster_tri(const SoftVtx *v0, const SoftVtx *v1, const SoftVtx *v2, b
     }
 #endif
 
+    tq_flush(); /* these rows are drawn here and now */
     for (int y = miny; y < maxy; y++) {
         const float py = y + 0.5f;
         /* Row bases recomputed exactly each row (no row-to-row drift). */
@@ -1576,7 +1728,7 @@ static int raster_tri(const SoftVtx *v0, const SoftVtx *v1, const SoftVtx *v2, b
 #if defined(HH_CM_NEON)
         if (cm_rows) { /* the whole row; flat triangles: zero colour steps, so rq.. clamp to the fs* */
             if (gfx_soft_spanvec) /* SSB64_SPANVEC */
-                cm_row_neon_v(&cmt, fbuf + idx, zb + idx, xe - xs, (float32x4_t){ zf, cb, cg, cr }, (float32x4_t){ ca, uw, vw, sw }, rw);
+                cm_row_neon_v(&cmt, &cmt.zskip, fbuf + idx, zb + idx, xe - xs, (float32x4_t){ zf, cb, cg, cr }, (float32x4_t){ ca, uw, vw, sw }, rw);
             else cm_row_neon(&cmt, fbuf + idx, zb + idx, xe - xs, zf, cr, cg, cb, ca, uw, vw, sw, rw);
             continue;
         }
@@ -1785,6 +1937,10 @@ static void pick_dump_texture(uint32_t id) {
     fclose(f);
 }
 
+#if defined(HH_TQ)
+#undef cmt
+#undef oe
+#endif
 static int sZImg SAVESTATE_EXCLUDE = -1; /* B4: see gfx_soft_set_zimage */
 static bool sZClean SAVESTATE_EXCLUDE;
 static void zimg_tri(const SoftVtx *v0, const SoftVtx *v1, const SoftVtx *v2, uint16_t z);
@@ -1792,6 +1948,7 @@ static void gfx_soft_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t 
     (void)buf_vbo_len;
     const SoftVtx *v = (const SoftVtx *)buf_vbo;
     if (sZImg >= 0) { /* B4: into the depth buffer (see zimg_tri) */
+        tq_flush();
         for (size_t i = 0; i < num_tris; i++) zimg_tri(&v[i*3+0], &v[i*3+1], &v[i*3+2], (uint16_t)sZImg);
         return;
     }
@@ -1809,9 +1966,11 @@ static void gfx_soft_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t 
             for (int k = 0; k < 3; k++) { h[k] = v[i*3+k]; h[k].x *= 0.5f; h[k].y *= 0.5f; }
         }
         const bool pick = sPickX >= 0 && sPickX < sW && sPickY >= 0 && sPickY < sH;
+        if (pick) tq_flush();
         const uint32_t pick_c0 = pick ? sFB[sPickY * sW + sPickX] : 0;
         const uint16_t pick_z0 = pick ? sZB[sPickY * sW + sPickX] : 0;
         const int px = sSkyPass ? raster_tri(&h[0], &h[1], &h[2], true) : raster_tri(&v[i*3+0], &v[i*3+1], &v[i*3+2], true);
+        if (pick) tq_flush();
         if (pick && (sFB[sPickY * sW + sPickX] != pick_c0 || sZB[sPickY * sW + sPickX] != pick_z0)) {
             const SoftTex *t = &sTex[sBoundTex[0]];
             port_log("  PICK (%d,%d) %08X -> %08X  tex %u %dx%d%s wrap %d/%d bilin %d (scr %.1f uvc %.1f)  uv (%.3f,%.3f) (%.3f,%.3f) (%.3f,%.3f)\n",
@@ -2232,6 +2391,7 @@ static void build_maps(void) {
 }
 static void nat_ready(void) {
     if (sNatStale && sNatFB) {
+        tq_flush();
         if (sNatFill == 0) memset(sNatFB, 0, (size_t)sNatW * sNatH * 4);
         else fill32(sNatFB, sNatFill, sNatW * sNatH);
         sNatStale = false;
@@ -2267,6 +2427,7 @@ static uint16_t *rect_zb(int x, int y) { /* the 3D depth under native pixel (x, 
 void gfx_scegu_draw_triangles_2d(float buf_vbo[], size_t buf_vbo_len, size_t num_sprites) {
     (void)buf_vbo_len;
     const Vtx2D *q = (const Vtx2D *)buf_vbo;
+    tq_flush();
     if (sZImg >= 0) { /* B4: into the depth buffer (see zimg_rect) */
         for (size_t s = 0; s < num_sprites; s++) {
             const Vtx2D *a = &q[s*2+0], *b = &q[s*2+1];
@@ -2300,7 +2461,7 @@ void gfx_scegu_draw_triangles_2d(float buf_vbo[], size_t buf_vbo_len, size_t num
     }
 }
 /* Presented image: always the native target (composited at end_frame). */
-uint32_t *gfx_soft_get_framebuffer(int *w, int *h) { if (w) *w = sNatW; if (h) *h = sNatH; return sNatFB; }
+uint32_t *gfx_soft_get_framebuffer(int *w, int *h) { tq_flush(); if (w) *w = sNatW; if (h) *h = sNatH; return sNatFB; }
 
 static void alloc_target(uint32_t **fb, uint16_t **zb, int *w, int *h, int nw, int nh) {
     if (*fb && *w == nw && *h == nh) return;
@@ -2340,6 +2501,7 @@ static void int_rows_touch(int y0, int y1) {
     if (y0 < sTouchY0) sTouchY0 = y0;
     if (y1 > sTouchY1) sTouchY1 = y1;
     if (sSeedPending) {
+        tq_flush();
         for (int y = y0; y < y1 && y < MAP_MAX; y++) {
             if (sRowGen[y] != sSeedGen) { sRowGen[y] = sSeedGen; seed_row(y); }
         }
@@ -2350,6 +2512,7 @@ static void int_rows_touch(int y0, int y1) {
  * (alpha == 255), then clear it for any later 3D batch this frame. */
 static void composite_internal(void) {
     if (!sIntFB || !sNatFB || sIntW <= 0 || sIntH <= 0) return;
+    tq_flush();
     PROF_BEGIN();
     nat_ready();
     const int ty0 = sTouchY0 < 0 ? 0 : sTouchY0, ty1 = sTouchY1 > sIntH ? sIntH : sTouchY1;
@@ -2390,6 +2553,7 @@ void gfx_soft_get_internal(int *w, int *h) { if (w) *w = sIntW; if (h) *h = sInt
  * (item boxes, exhaust) blends against the real backdrop. Alpha is written 0
  * so those pixels still count as "not drawn" for the composite. */
 static void seed_internal_from_native(void) {
+    tq_flush();
     nat_ready();
     sIntClean = false;
     if (sIntW == sNatW && sIntH == sNatH) {
@@ -2416,6 +2580,7 @@ void gfx_scegu_set_phase(int is3d) {
 }
 
 static void ensure_targets(void) {
+    tq_flush();
     extern struct GfxDimensions gfx_current_dimensions;
     if (sWantNatW <= 0) { /* no WM request yet: native = whatever gfx_pc has */
         sWantNatW = (int)gfx_current_dimensions.width; sWantNatH = (int)gfx_current_dimensions.height;
@@ -2458,6 +2623,7 @@ static int sPauseW, sPauseH;
 static bool sPauseActive, sPauseValid;
 void gfx_soft_capture_pause_background(void) {
     if (!sNatFB || sNatW <= 0 || sNatH <= 0) return;
+    tq_flush();
     nat_ready();
     if (sPauseW != sNatW || sPauseH != sNatH) {
         free(sPauseFB);
@@ -2516,6 +2682,7 @@ static void apply_bars(void) {
     if (b < sNatH) memset(sNatFB + (size_t)b * sNatW, 0, (size_t)(sNatH - b) * sNatW * 4);
 }
 static void gfx_soft_end_frame(void) {
+    tq_flush();
     if (sSkyPass) gfx_scegu_set_sky_pass(false);
     nat_ready(); /* nothing reached native this frame: present it cleared */
     if (!sUnified && sIntDirty) composite_internal();
@@ -2551,6 +2718,7 @@ void gfx_soft_draw_bg(const void *img, int img_w, int img_h, int fmt, const uint
                       int y1, float u0, float v0, float dudx, float dvdy) {
     if (!img || img_w <= 0 || img_h <= 0) return;
     if (fmt == 1 && !tlut) return;
+    tq_flush();
     if (x0 < sScX0) x0 = sScX0; if (y0 < sScY0) y0 = sScY0;
     if (x1 > sScX1) x1 = sScX1; if (y1 > sScY1) y1 = sScY1;
     target_ready();
@@ -2736,6 +2904,7 @@ static void sky_upscale(void) {
 void gfx_scegu_set_sky_pass(bool on) {
     if (gfx_trace_frames > 0) port_log("  soft: sky pass %d (unified %d nat %d)\n", (int) on, (int) sUnified, (int) (sFB == sNatFB));
     if (on == sSkyPass) return;
+    tq_flush();
     if (on) {
         if (!sUnified || sFB != sNatFB || getenv("SSB64_FULLSKY") != NULL) return;
         const int w = (sNatW + 1) / 2, h = (sNatH + 1) / 2;
@@ -2775,6 +2944,7 @@ void gfx_scegu_set_sky_pass(bool on) {
  * rendered 3D frame (the game asks during its update, before this frame is
  * drawn, as on the N64). Returns false off-buffer. */
 static bool hh_read_depth(int32_t x, int32_t y, uint16_t *depth) {
+    tq_flush();
     const bool uni = sUnified || sIntZB == NULL;
     const uint16_t *zb = uni ? sNatZB : sIntZB;
     const int w = uni ? sNatW : sIntW, h = uni ? sNatH : sIntH;
@@ -2827,6 +2997,7 @@ bool gfx_soft_blend_textures(uint32_t dst, uint32_t id0, uint32_t id1, int W, in
     uint32_t *out;
     sTexGen[dst]++; /* rewritten, possibly in place: box row cache key */
     if (sTex[dst].valid && !sTex[dst].is16 && sTex[dst].w == W && sTex[dst].h == H) {
+        tq_flush(); /* rewritten in place */
         out = (uint32_t *)sTex[dst].px;
     } else {
         const size_t bytes = ((size_t)W * H * 4 + 15u) & ~(size_t)15;
@@ -2909,7 +3080,7 @@ int  texman_can_hold(unsigned int num, unsigned int bytes) {
     return sArenaUsed + (size_t) bytes * (tex32_expand(bytes / 2u) ? 2u : 1u) <= TEXARENA_SZ;
 }
 void texman_bind_tex(unsigned int num) { sBoundTex[sTexUploadTile] = num; }
-void texman_clear(void) { sArenaUsed = 0; memset(sTex, 0, sizeof(sTex)); sNextTexId = 1; box_cache_clear(); gfx_soft_tex_resets++; }
+void texman_clear(void) { tq_flush(); sArenaUsed = 0; memset(sTex, 0, sizeof(sTex)); sNextTexId = 1; box_cache_clear(); gfx_soft_tex_resets++; }
 
 /* Framebuffer readback (copy_framebuffer): the race-start wipe and the
  * stadium TV screens ask for small patches of the PREVIOUS frame at N64
@@ -2922,6 +3093,7 @@ void texman_clear(void) { sArenaUsed = 0; memset(sTex, 0, sizeof(sTex)); sNextTe
 void port_fb_copy_request(int x, int y, int w, int h, uint16_t *target) {
     /* Always read the NATIVE (presented, composited) target -- the internal
      * 3D buffer is cleared once composited and may be a different size. */
+    tq_flush();
     const uint32_t *fb = sNatFB; const int fw = sNatW, fh = sNatH;
     if (!fb || !target || w <= 0 || h <= 0 || w > 320 || h > 240 || fw <= 0 || fh <= 0) return;
     { extern void port_fb_tile_note(void *target, unsigned int bytes); port_fb_tile_note(target, (unsigned int)(w * h * 2)); } /* rewritten every frame: keeps its content hash */
@@ -3056,6 +3228,7 @@ void gfx_soft_stretch_row(uint32_t *dst, int y) {
 }
 
 void gfx_soft_dump_ppm(const char *path) {
+    tq_flush();
     if (!sNatFB) return;
     FILE *f = fopen(path, "wb");
     if (!f) return;
