@@ -15,9 +15,8 @@ cd "$GAME_DIR" || exit 1
 for GOV in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
     echo performance > "$GOV" 2>/dev/null
 done
-# The log: ssb64.log in the game folder, new at every start. An empty file named "nolog" there stops it.
-LOG="${GAME_DIR}/ssb64.log"
-if [ -e "${GAME_DIR}/nolog" ]; then LOG=/dev/null; fi
+# No log, unless an empty file named "debug" is in the game folder: then ssb64.log, new at every start, with timing lines.
+if [ -e "${GAME_DIR}/debug" ] || [ -n "$SSB64_DEBUG" ]; then LOG="${GAME_DIR}/ssb64.log"; else LOG=/dev/null; fi
 C=/sys/devices/system/cpu/cpu0/cpufreq
 echo "governor: $(cat $C/scaling_governor 2>/dev/null), cpu $(cat $C/scaling_cur_freq 2>/dev/null) of $(cat $C/cpuinfo_max_freq 2>/dev/null) kHz, cores $(cat /sys/devices/system/cpu/online 2>/dev/null)" > "$LOG"
 echo "stack limit: $(ulimit -s), $(grep -E 'MemAvailable|MemFree' /proc/meminfo 2>/dev/null | head -1)" >> "$LOG"

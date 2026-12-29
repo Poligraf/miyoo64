@@ -50,8 +50,9 @@ show it smaller, in whole steps. 384x224 is not supported (the picture would
 have to shrink).
 
 FILES THE GAME MAKES
-  ssb64.log   the log of the last start. If something is wrong, send it.
-              An empty file named "nolog" next to it stops it.
+  ssb64.log   only while an empty file named "debug" is in this folder: the log
+              of the last start, with timing lines. If something is wrong, make
+              that file, play until it happens again, and send the log.
   data/       romdata.bin, your saves and save states, volume and controls
 Delete data/ to start from nothing (your saves go too).
 Save states only work with the build that made them. After an update the old
