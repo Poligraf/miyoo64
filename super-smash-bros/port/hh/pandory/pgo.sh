@@ -2,7 +2,7 @@
 # The build the package uses: GCC plays real fights under qemu and compiles the game for what it did. About two minutes.
 #   sh pgo.sh <folder with romdata.bin>      build/pandory-pgo-use/ssb64
 # romdata.bin is what the game's first start makes from your ROM. The counts (*.gcda) say how often code ran, nothing of the ROM;
-# they stay in build/. OPT=-O3 for another optimization level (OUT names the result's folder).
+# they stay in build/. HEAVY=1: more runs on the slowest stages. OPT=-O3 for another optimization level (OUT names the result's folder).
 PORT=$(cd "$(dirname "$0")/../.." && pwd); T=$PORT/build/pgo; export PORT T; . "$PORT/hh/pandory/tests/qemu.sh"; export PDX
 DATA=$(cd "$1" && pwd) && [ -f "$DATA/romdata.bin" ] || { echo "usage: $0 <folder with romdata.bin>"; exit 1; }
 cd "$PORT" || exit 1; J=${JOBS:-$(nproc)}; G=build/pandory-pgo-gen; U=build/pandory-pgo-use
@@ -17,6 +17,10 @@ one() { # name env...: one core (the counters are not safe on two)
     grep -q "exit after" "$T/$N.log" || { echo "FAIL: $N did not finish"; tail -3 "$T/$N.log"; return 1; }
 }
 P=""; for S in 0 1 2 3 4 5 6 7 8; do one stage$S SSB64_BENCH=$S SSB64_FRAMES=1500 SSB64_RENDER_EVERY=4 & P="$P $!"; done
+if [ -n "$HEAVY" ]; then # the stages that run closest to the budget, longer and with other fighters (Kongo Jungle, Dream Land, Mushroom Kingdom)
+    for S in 2 6 8; do one heavy$S SSB64_BENCH=$S SSB64_FRAMES=3500 SSB64_RENDER_EVERY=3 SSB64_BENCH_FIGHTERS=1,9,4,7 & P="$P $!"; done
+    one heavy2b SSB64_BENCH=2 SSB64_FRAMES=3500 SSB64_RENDER_EVERY=3 SSB64_BENCH_FIGHTERS=3,5,8,10 & P="$P $!"
+fi
 one opening SSB64_FRAMES=4000 SSB64_RENDER_EVERY=8 & P="$P $!"
 one menus SSB64_FRAMES=2400 SSB64_RENDER_EVERY=6 SSB64_AUTO=1 & P="$P $!"
 R=0; for p in $P; do wait $p || R=1; done; [ $R = 0 ] || exit 1
