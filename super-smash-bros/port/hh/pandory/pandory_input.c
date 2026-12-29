@@ -9,7 +9,8 @@
  *   button 5   E                     O                              N64 R: grab
  *   button 6   F                     P                              held: half stick (walk, tilts)
  *   Start      1                     2                              N64 Start; with button 6 held N64 L (taunt)
- *   Select     I                     9                              the menu, as 1 and 2 pressed together
+ *   Select     I or 5                9 or 6                         the menu, as 1 and 2 pressed together
+ * Start held, then button 4: quits, as EXIT GAME does (the next start offers to go on).
  * Button 6 held, button 3 gives C-right, C-down, C-left in turn: a jump all the same in a fight, the other colours on the
  * character select. */
 #if defined(PANDORY)
@@ -23,16 +24,17 @@
 #include "miyoo_panel.h"
 #include "miyoo_remap.h"
 
+#define QUIT_HOLD 15 /* a quarter of a second: a hurried shield as Start goes down is not a quit */
 enum { P_UP, P_DOWN, P_LEFT, P_RIGHT, P_1, P_2, P_3, P_4, P_5, P_6, P_START, P_SELECT, P_N };
 static const struct { SDL_Scancode sc; unsigned char player, b; } kKeys[] = {
     { SDL_SCANCODE_UP, 0, P_UP }, { SDL_SCANCODE_DOWN, 0, P_DOWN }, { SDL_SCANCODE_LEFT, 0, P_LEFT }, { SDL_SCANCODE_RIGHT, 0, P_RIGHT },
     { SDL_SCANCODE_A, 0, P_1 }, { SDL_SCANCODE_B, 0, P_2 }, { SDL_SCANCODE_C, 0, P_3 },
     { SDL_SCANCODE_D, 0, P_4 }, { SDL_SCANCODE_E, 0, P_5 }, { SDL_SCANCODE_F, 0, P_6 },
-    { SDL_SCANCODE_1, 0, P_START }, { SDL_SCANCODE_I, 0, P_SELECT },
+    { SDL_SCANCODE_1, 0, P_START }, { SDL_SCANCODE_I, 0, P_SELECT }, { SDL_SCANCODE_5, 0, P_SELECT },
     { SDL_SCANCODE_PAGEUP, 1, P_UP }, { SDL_SCANCODE_PAGEDOWN, 1, P_DOWN }, { SDL_SCANCODE_HOME, 1, P_LEFT }, { SDL_SCANCODE_END, 1, P_RIGHT },
     { SDL_SCANCODE_K, 1, P_1 }, { SDL_SCANCODE_L, 1, P_2 }, { SDL_SCANCODE_M, 1, P_3 },
     { SDL_SCANCODE_N, 1, P_4 }, { SDL_SCANCODE_O, 1, P_5 }, { SDL_SCANCODE_P, 1, P_6 },
-    { SDL_SCANCODE_2, 1, P_START }, { SDL_SCANCODE_9, 1, P_SELECT },
+    { SDL_SCANCODE_2, 1, P_START }, { SDL_SCANCODE_9, 1, P_SELECT }, { SDL_SCANCODE_6, 1, P_SELECT },
 };
 /* the menus' key for each (the six buttons as the handheld's A B X Y L1 R1; Start: see poll) */
 static const int kSym[P_N] = { MIYOO_KEY_UP, MIYOO_KEY_DOWN, MIYOO_KEY_LEFT, MIYOO_KEY_RIGHT, MIYOO_KEY_A, MIYOO_KEY_B, MIYOO_KEY_X,
@@ -41,6 +43,7 @@ static const int kSym[P_N] = { MIYOO_KEY_UP, MIYOO_KEY_DOWN, MIYOO_KEY_LEFT, MIY
 static unsigned char sHeld[2][P_N], sTap[2][P_N], sDead[2][P_N]; /* down now; went down since the last read; ignored until let go */
 static StartKey sStart[2];
 static int sChord;   /* 1 and 2 opened or closed the menu: nothing more from them until both are up */
+static int sStartFor[2]; /* reads Start has been down for */
 static int sCTurn[2], sCOut[2], sCWas[2];
 
 static void sym_event(SDL_Event *ev, int sym, int down) {
@@ -109,8 +112,13 @@ int pandory_poll_event(SDL_Event *ev, int menu) {
     return 0;
 }
 
+/* the first-start and no-ROM screens; stopped from outside (SIGTERM), they get SDL_QUIT */
 int pandory_wait_event(SDL_Event *ev) {
-    while (!pandory_poll_event(ev, 1)) SDL_Delay(15);
+    extern int port_exit_asked(void);
+    while (!pandory_poll_event(ev, 1)) {
+        if (port_exit_asked()) { memset(ev, 0, sizeof(*ev)); ev->type = SDL_QUIT; return 1; }
+        SDL_Delay(15);
+    }
     return 1;
 }
 
@@ -133,6 +141,13 @@ static int acts_as(int b) {
 void pandory_pad(int p, HhPad *pad) {
     int k[P_N] = { 0 }, b, mag, x = 0, y = 0, start;
     uint16_t n = 0;
+    extern void savestate_request_exit_save(void);
+    sStartFor[p] = sHeld[p][P_START] && !sDead[p][P_START] && !sChord ? sStartFor[p] + 1 : 0;
+    if (sStartFor[p] >= QUIT_HOLD && sTap[p][P_4]) { /* the button itself, whatever MENU > CONTROLS made of it */
+        fprintf(stderr, "keys: Start + button 4: quit\n");
+        sDead[p][P_4] = 1;
+        savestate_request_exit_save();
+    }
     for (b = 0; b < P_N; b++) {
         if (b != P_START && (sHeld[p][b] || sTap[p][b]) && !sDead[p][b]) k[acts_as(b)] = 1;
     }
