@@ -16,6 +16,7 @@ extern struct GfxRenderingAPI gfx_soft_api;
 void gfx_init(struct GfxWindowManagerAPI *wapi, struct GfxRenderingAPI *rapi, const char *name, bool fullscreen);
 static int sTick, sExit;
 void port_request_exit(void) { sExit = 1; printf("%4d exit asked\n", sTick); }
+int port_exit_asked(void) { return sExit; }
 int port_get_frame_count(void) { return sTick; }
 void port_sim_load_stall(int n) { (void)n; }
 void port_submit_display_list(void *dl) { (void)dl; }
