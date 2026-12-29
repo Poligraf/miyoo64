@@ -24,6 +24,14 @@
 #define ROMDATA_MAP_ADDR      0x60000000u   /* fixed mmap address of the slice (save states) */
 #define ROMDATA_US_SHA1       "e2929e10fccc0aa84e5776227e798abc07cedabf"
 
+#if defined(PANDORY)
+/* The hotel version (LodgeNet, game code NALG): other program code, the same data 0x2B0 bytes later. Checked: all 2132 entries of
+ * the file table with the 499 packed files behind it, every sound bank and the end of the data are where the US ones are, plus
+ * 0x2B0. */
+#define ROMDATA_LODGENET_SHA1  "a0aea7d219443209c6580a501601d3151c58d3ac"
+#define ROMDATA_LODGENET_SHIFT 0x2B0u
+#endif
+
 /* ROM regions of the audio banks (splat yaml, US). */
 #define ROMDATA_S1_MUSIC_SBK      0x00B277B0u
 #define ROMDATA_B1_SOUNDS1_CTL    0x00B4E5C0u

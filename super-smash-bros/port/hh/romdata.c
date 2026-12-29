@@ -304,6 +304,13 @@ static uint8_t *try_rom(const char *path, char sha_out[41])
     }
     sha1_hex(&c, sha_out);
     port_log_always("SSB64: ROM candidate %s sha1=%s\n", path, sha_out);
+#if defined(PANDORY)
+    if (strcmp(sha_out, ROMDATA_LODGENET_SHA1) == 0) { /* its data moved to where the US cart has it: from here on it is one */
+        memmove(rom + ROMDATA_SLICE_START, rom + ROMDATA_SLICE_START + ROMDATA_LODGENET_SHIFT, ROMDATA_SLICE_END - ROMDATA_SLICE_START);
+        strcpy(sha_out, ROMDATA_US_SHA1);
+        port_log_always("SSB64: the hotel (LodgeNet) version, taken as the US one\n");
+    }
+#endif
     if (strcmp(sha_out, ROMDATA_US_SHA1) != 0) {
         free(rom); snprintf(sSub, sizeof sSub, SUB_DEFAULT); return refuse(smash, "It must be the US (NTSC) cart.");
     }
