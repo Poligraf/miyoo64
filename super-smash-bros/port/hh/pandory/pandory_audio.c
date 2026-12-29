@@ -1,9 +1,10 @@
-/* pandory_audio.c: the game's own volume. The cabinet's mixer can stand at its maximum when a game starts from the scripts
- * folder and the knob does not reach it, so the mix is turned down here: SSB64_VOLUME (percent, default 10), or what the menu's
- * VOLUME was last set to (<data>/volume.cfg). */
+/* pandory_audio.c: opening the sound card, and the game's own volume. The cabinet's card "internal" (AUDIODEV, set by the
+ * launcher) follows its volume knob, so the game plays at its full level; VOLUME in the menu turns it down (<data>/volume.cfg),
+ * SSB64_VOLUME=<percent> sets the first value. */
 #if defined(PANDORY)
 #include <stdio.h>
 #include <stdlib.h>
+#include <SDL2/SDL.h>
 #include "pandory.h"
 
 extern const char *port_save_path(const char *name);
@@ -16,7 +17,7 @@ int pandory_volume(void) {
     if (sVol < 0) {
         const char *e = getenv("SSB64_VOLUME");
         FILE *f = fopen(port_save_path("volume.cfg"), "r");
-        int v = e && e[0] ? atoi(e) : 10;
+        int v = e && e[0] ? atoi(e) : 100;
         if (f) { int n; if (fscanf(f, "%d", &n) == 1) v = n; fclose(f); }
         sVol = v < 0 ? 0 : v > 100 ? 100 : v;
     }
@@ -35,9 +36,31 @@ void pandory_volume_save(void) {
     if ((f = fopen(port_save_path("volume.cfg"), "w")) != NULL) { fprintf(f, "%d\n", sVol); fclose(f); }
 }
 void pandory_volume_apply(int16_t *s, int n) {
-    const int g = (sVol < 0 ? 10 : sVol) * 32768 / 100;
+    const int g = (sVol < 0 ? 100 : sVol) * 32768 / 100;
     int i;
     if (g >= 32768) return;
     for (i = 0; i < n; i++) s[i] = (int16_t)((s[i] * g) >> 15);
+}
+
+/* SDL_OpenAudio, for a card another program may still hold for a moment (the menu's sound): five tries, then the other choice
+ * (no AUDIODEV: SDL's default). Every failure is logged. */
+int pandory_open_audio(SDL_AudioSpec *want, SDL_AudioSpec *have) {
+    int round, i;
+    for (round = 0; round < 2; round++) {
+        const char *dev = getenv("AUDIODEV");
+        for (i = 0; i < 5; i++) {
+            if (SDL_OpenAudio(want, have) == 0) {
+                fprintf(stderr, "audio: opened, device %s, %d Hz, %d channels, %d frames a buffer (%s)\n", dev ? dev : "default",
+                        have ? have->freq : want->freq, have ? have->channels : want->channels, have ? have->samples : want->samples,
+                        SDL_GetCurrentAudioDriver());
+                return 0;
+            }
+            fprintf(stderr, "audio: device %s, try %d: %s\n", dev ? dev : "default", i + 1, SDL_GetError());
+            SDL_Delay(200);
+        }
+        if (!dev) break;
+        unsetenv("AUDIODEV");
+    }
+    return -1;
 }
 #endif

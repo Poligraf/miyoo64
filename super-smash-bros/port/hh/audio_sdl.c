@@ -22,6 +22,10 @@
 #include "pandory.h"
 #endif
 
+#if defined(PANDORY)
+#define SDL_OpenAudio pandory_open_audio /* tries again, and logs what it got (hh/pandory/pandory_audio.c) */
+#endif
+
 #define OUT_BLOCK 512                   /* SDL callback granularity, frames */
 #if defined(MIYOO)
 /* SSB64_OUTFREQ (default 48000): the rate handed to /dev/dsp. Onion's audioserver mixes at 48 kHz and
@@ -121,6 +125,9 @@ void hh_audio_init(void)
     want.format = AUDIO_S16SYS;
     want.channels = HH_AUDIO_CHANNELS;
     want.samples = OUT_BLOCK;
+#if defined(PANDORY)
+    want.samples = 1024;    /* what the cabinet's card gives and plays without gaps in the other ports (sBigBuf below) */
+#endif
     want.callback = audio_callback;
     if (SDL_OpenAudio(&want, &have) != 0) {
         port_log_always("SSB64: SDL_OpenAudio failed: %s\n", SDL_GetError());
@@ -160,7 +167,7 @@ void hh_audio_init(void)
         /* a device that gives a bigger buffer than asked for: the queue holds that much more */
         sBigBuf = have.samples > OUT_BLOCK && have.samples <= 4096 ? have.samples - OUT_BLOCK : 0;
         sDk.cushion += sBigBuf;
-        port_log_always("audio: %s, buffer %d frames, volume %d%%\n", SDL_GetCurrentAudioDriver(), have.samples, pandory_volume());
+        port_log_always("audio: the game's volume %d%%\n", pandory_volume());
 #endif
     }
     sOpened = 1;
